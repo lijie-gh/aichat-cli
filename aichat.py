@@ -54,7 +54,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 USER_AGENT = f"aichat-cli/{VERSION}"
 
 # ---------------------------------------------------------------------------
@@ -82,12 +82,16 @@ BUILTIN_PROVIDERS: Dict[str, Dict[str, Any]] = {
         "requires_key": False,
     },
     "openai": {
-        "label": "OpenAI",
+        "label": "OpenAI GPT",
         "protocol": "openai",
         "base_url": "https://api.openai.com/v1",
         "env_key": "OPENAI_API_KEY",
-        "default_model": "gpt-4o-mini",
-        "models": ["gpt-4o-mini", "gpt-4o"],
+        "default_model": "gpt-6-luna",
+        "models": [
+            "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra",
+            "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "o4-mini",
+            "gpt-4o", "gpt-4o-mini",
+        ],
         "include_usage": True,
         "requires_key": True,
     },
@@ -96,8 +100,11 @@ BUILTIN_PROVIDERS: Dict[str, Dict[str, Any]] = {
         "protocol": "anthropic",
         "base_url": "https://api.anthropic.com/v1",
         "env_key": "ANTHROPIC_API_KEY",
-        "default_model": "claude-sonnet-4-5",
-        "models": ["claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-1"],
+        "default_model": "claude-sonnet-4-6",
+        "models": [
+            "claude-sonnet-4-6", "claude-opus-4-7", "claude-opus-4-6",
+            "claude-haiku-4-5", "claude-sonnet-4-5",
+        ],
         "include_usage": True,
         "requires_key": True,
     },
@@ -106,8 +113,74 @@ BUILTIN_PROVIDERS: Dict[str, Dict[str, Any]] = {
         "protocol": "gemini",
         "base_url": "https://generativelanguage.googleapis.com/v1beta",
         "env_key": "GEMINI_API_KEY",
-        "default_model": "gemini-2.5-flash",
-        "models": ["gemini-2.5-flash", "gemini-2.5-pro"],
+        "default_model": "gemini-3.8-flash",
+        "models": [
+            "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash",
+            "gemini-3.1-pro-preview", "gemini-4-argon", "gemini-2.5-flash", "gemini-2.5-pro",
+        ],
+        "include_usage": True,
+        "requires_key": True,
+    },
+    "xai": {
+        "label": "xAI Grok",
+        "protocol": "openai",
+        "base_url": "https://api.x.ai/v1",
+        "env_key": "XAI_API_KEY",
+        "default_model": "grok-4.7",
+        "models": [
+            "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
+            "grok-4.20-reasoning", "grok-4.20-non-reasoning",
+        ],
+        "include_usage": True,
+        "requires_key": True,
+    },
+    "mistral": {
+        "label": "Mistral AI",
+        "protocol": "openai",
+        "base_url": "https://api.mistral.ai/v1",
+        "env_key": "MISTRAL_API_KEY",
+        "default_model": "mistral-small-latest",
+        "models": [
+            "mistral-small-latest", "mistral-large-latest", "mistral-large-4-0",
+            "magistral-small-latest", "magistral-medium-latest",
+        ],
+        "include_usage": True,
+        "requires_key": True,
+    },
+    "groq": {
+        "label": "Groq",
+        "protocol": "openai",
+        "base_url": "https://api.groq.com/openai/v1",
+        "env_key": "GROQ_API_KEY",
+        "default_model": "openai/gpt-oss-120b",
+        "models": [
+            "openai/gpt-oss-120b", "openai/gpt-oss-20b",
+            "llama-3.3-70b-versatile", "llama-3.1-8b-instant",
+        ],
+        "include_usage": True,
+        "requires_key": True,
+    },
+    "together": {
+        "label": "Together AI",
+        "protocol": "openai",
+        "base_url": "https://api.together.ai/v1",
+        "env_key": "TOGETHER_API_KEY",
+        "default_model": "openai/gpt-oss-20b",
+        "models": [
+            "openai/gpt-oss-20b", "openai/gpt-oss-120b",
+            "meta-llama/Llama-3.3-70B-Instruct-Turbo", "Qwen/Qwen3.5-9B",
+            "deepseek-ai/DeepSeek-V3.1", "moonshotai/Kimi-K2.5",
+        ],
+        "include_usage": True,
+        "requires_key": True,
+    },
+    "azure": {
+        "label": "Azure OpenAI",
+        "protocol": "openai",
+        "base_url": "https://YOUR-RESOURCE.openai.azure.com/openai/deployments/YOUR-DEPLOYMENT",
+        "env_key": "AZURE_OPENAI_API_KEY",
+        "default_model": "",
+        "models": [],
         "include_usage": True,
         "requires_key": True,
     },
@@ -196,10 +269,17 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # 本地只负责中文标签与“default / none”这两个协议固定语义：
 #   - default（不发送 reasoning_effort）交给服务端默认，
 #   - none 关闭思考模式（/models 的 supported_levels 不包含 none）。
-EFFORT_LABELS: Dict[str, str] = {"none": "关", "low": "低", "high": "高", "max": "最大"}
+EFFORT_LABELS: Dict[str, str] = {
+    "none": "关", "minimal": "极低", "low": "低",
+    "medium": "中", "high": "高", "xhigh": "超高", "max": "最大",
+}
+# 这些原生推理服务商支持 effort / thinking 参数，但官方 /models 不一定列出 effort 枚举：
+# 当 /models 没给 effort.supported_levels 时，会向服务端发一次最小校验请求（哨兵值，预期 400 验证错误），
+# 从服务端返回的错误枚举里解析真实支持档位；绝不本地写死各厂商档位列表。
+NATIVE_EFFORT_PROVIDERS = {"openai", "anthropic", "gemini", "xai"}
 EFFORT_DEFAULT_TOKENS = {"", "default", "auto", "默认", "api默认"}
 EFFORT_OFF_TOKENS = {"none", "off", "disable", "disabled", "关", "关闭"}
-EFFORT_ZH_TOKENS = {"低": "low", "高": "high", "最大": "max", "最高": "max"}
+EFFORT_ZH_TOKENS = {"低": "low", "中": "medium", "高": "high", "极高": "xhigh", "超高": "xhigh", "极低": "minimal", "最大": "max", "最高": "max"}
 # 旧版 DeepSeek 模型名已下线/重定向到 deepseek-flash，仅用于在 /models 中定位对应条目
 DEEPSEEK_LEGACY_MODEL_ALIASES = {
     "deepseek-chat": "deepseek-flash",
@@ -269,7 +349,18 @@ def extract_effort_meta(models: Any, model: str, provider_name: str = "") -> Opt
 
 
 def effort_usage(meta: Dict[str, Any]) -> str:
-    return "|".join(["default", "none"] + list(meta.get("supported_levels") or []))
+    return "|".join(str(s) for s in (["default", "none"] + list(meta.get("supported_levels") or [])) if s)
+
+
+def is_effort_allowed(meta: Dict[str, Any], val: Optional[str]) -> bool:
+    """校验思考强度是否允许选择：优先严格匹配服务端给出的 supported_levels；
+    若服务端未公开档位枚举且允许透传（原生推理服务商），交给服务端校验用户给定档位。"""
+    if val in (None, "none"):
+        return True
+    levels = [str(x) for x in (meta.get("supported_levels") or []) if x]
+    if levels:
+        return val in levels
+    return bool(meta.get("allow_passthrough")) and bool(val) and val != "__custom__"
 
 
 def effort_option_entries(meta: Dict[str, Any]) -> List[Tuple[Optional[str], str, str]]:
@@ -286,6 +377,11 @@ def effort_option_entries(meta: Dict[str, Any]) -> List[Tuple[Optional[str], str
             continue
         desc = f"reasoning_effort = {lv}" + ("（服务端默认档位）" if lv == default else "")
         entries.append((lv, effort_label(lv), desc))
+    if not levels and meta.get("allow_passthrough"):
+        entries.append((
+            "__custom__", "手动输入档位…",
+            "服务端 /models 未列出具体档位；输入档位名直接透传给服务端校验",
+        ))
     return entries
 
 
@@ -600,10 +696,116 @@ _UI_EXACT_EN: Dict[str, str] = {
     "API 默认": "API default", "（未设置）": "(not set)",
     "档位向服务端 /models 获取": "levels fetched from server /models",
     "<序号>": "<index>", "[序号]": "[index]", "<名称>": "<name>", "<文本>": "<text>",
+    # 外模适配与实时模型拉取
+    "极低": "Minimal", "中": "Medium", "超高": "Extra high",
+    "手动输入档位…": "Enter level manually…",
+    "服务端 /models 未列出具体档位；输入档位名直接透传给服务端校验":
+        "Server /models did not list levels; value is sent directly to server for validation",
+    "手动输入思考强度档位（直接发给服务端校验）": "Enter effort level (validated directly by server)",
+    "档位 › ": "Level › ", "档位 ›": "Level ›", "未输入档位名": "No level entered", "未注明": "unspecified",
+    "从服务端拉取模型列表…": "Fetch models from server…",
+    "从服务端 /models 获取实时模型列表": "Fetch live model list from server /models",
+    "刷新服务端列表…": "Refresh from server…", "返回示例模型列表": "Back to preset models",
+    "服务端返回 0 个可用文本聊天模型": "Server returned 0 usable text-chat models",
+    "已从服务端拉取 0 个可用聊天模型": "Fetched 0 usable chat models from server",
+    "用法：/model <模型名>，也可以 /model <序号> 选择示例模型；/model fetch 从服务端拉取实时列表。":
+        "Usage: /model <name> or /model <index> for presets; /model fetch pulls live models from server.",
+    "用法：输入 /model <序号> 选择上面列出的模型，或直接 /model <模型名>。":
+        "Type /model <index> to pick from the list above, or /model <name> directly.",
+    "说明：档位以服务端为准，不本地编造；default 不发送 reasoning_effort，none 关闭思考；仅本次运行有效。":
+        "Note: levels are governed by the server, never hardcoded; default omits reasoning_effort, none disables thinking; session only.",
+    "提示：": "Note: ",
+    # 参数兼容自动降级提示
+    "服务端在 Chat Completions 下不支持 reasoning_effort=max，已按官方建议改用 xhigh":
+        "Server rejected reasoning_effort=max on Chat Completions; switched to xhigh per official guidance",
+    "服务端不支持 reasoning_effort=none（无法关闭思考），已省略该参数交由服务端默认处理":
+        "Server rejected reasoning_effort=none (thinking cannot be turned off); omitted effort to use server default",
+    "该模型要求使用 developer 角色替代 system，已自动转换":
+        "Model requires developer role instead of system; converted automatically",
+    "该推理模型不支持自定义 temperature，已按服务端默认发送":
+        "Reasoning model does not accept custom temperature; sent with server default",
+    "该推理模型不支持自定义 top_p，已按服务端默认发送":
+        "Reasoning model does not accept custom top_p; sent with server default",
+    "服务端未接受 output_config.effort，已仅开启 adaptive thinking":
+        "Server rejected output_config.effort; kept adaptive thinking only",
+    "该模型不支持 adaptive thinking，已自动回退为 budget_tokens 扩展思考":
+        "Model does not support adaptive thinking; fell back to budget_tokens extended thinking",
+    "该模型不支持显式关闭思考（thinking=disabled），已交由服务端默认处理":
+        "Model does not support explicit thinking=disabled; using server default",
+    "思考模式下服务端不接受自定义 temperature/top_p，已按默认采样发送":
+        "Sampling params rejected in thinking mode; sent with default sampling",
+    "Claude 思考模式下不支持自定义 temperature/top_p，已按服务端默认发送":
+        "Claude thinking mode does not support custom temperature/top_p; sent with server default",
+    "该模型不支持 thinkingBudget=0 关闭思考，已尝试最低思考档位 MINIMAL":
+        "Model rejected thinkingBudget=0; tried minimum thinkingLevel MINIMAL",
+    "该模型不支持通过参数关闭思考，已交由服务端默认处理":
+        "Model does not support disabling thinking via params; using server default",
+    "该模型不支持 thinkingLevel，已自动改用 thinkingBudget 参数":
+        "Model does not support thinkingLevel; switched to thinkingBudget",
+    "服务端拒绝了思考配置，已交由服务端默认思考行为处理":
+        "Server rejected thinking config; using server default thinking behavior",
+    "该模型不支持 thinkingConfig 思考参数，已交由服务端默认处理":
+        "Model does not support thinkingConfig; using server default",
+    # 模型说明（模型弹窗中显示，描述会走 tr_ui）
+    "极速低价 · 支持思考开关": "Fast & cheap · toggleable reasoning",
+    "均衡推理与速度": "Balanced reasoning & speed",
+    "日常主力旗舰": "Everyday flagship",
+    "复杂推理旗舰": "Flagship complex reasoning",
+    "GPT-5 旗舰": "GPT-5 flagship",
+    "轻量推理": "Lightweight reasoning",
+    "o 系推理模型": "o-series reasoning",
+    "多模态通用": "Multimodal general",
+    "轻量快速多模态": "Lightweight multimodal",
+    "Claude 均衡主力": "Balanced Claude",
+    "Claude 最强推理": "Strongest Claude reasoning",
+    "Claude 轻量高速": "Fast lightweight Claude",
+    "Gemini 快速主力": "Gemini fast workhorse",
+    "Gemini 超轻量": "Gemini ultra-light",
+    "Gemini 预览旗舰": "Gemini preview flagship",
+    "Grok 旗舰推理": "Grok flagship reasoning",
+    "Grok 快速推理": "Grok fast reasoning",
+    "Mistral 快速小模型": "Mistral fast small model",
+    "Mistral 旗舰大模型": "Mistral flagship large model",
+    "Mistral 推理模型": "Mistral reasoning model",
+    "超高速开源推理": "Ultra-fast open-weight reasoning",
+    "超高速轻量模型": "Ultra-fast lightweight model",
+    "Llama 开源通用": "Llama open-weight general",
+    "Together 开源推理": "Together open-weight reasoning",
+    "Together 轻量开源": "Together lightweight open-weight",
+    "Azure 部署名（自定义）": "Azure deployment name (custom)",
 }
 
 
 _UI_REGEX_EN: List[Any] = [
+    # 外模适配与实时模型拉取（放在前面优先于通用 ^用法： 等模板匹配）
+    (re.compile(r"^已从服务端拉取 (\d+) 个聊天模型（原始 (\d+) 个，已过滤 (\d+) 个嵌入/语音/绘图等非聊天模型）：$"),
+     r"Fetched \1 chat models from server (\2 total, \3 non-chat embedding/audio/image models filtered):"),
+    (re.compile(r"^服务端共返回 (\d+) 个模型，未找到可用的文本聊天模型。$"),
+     r"Server returned \1 models, but no usable text-chat models found."),
+    (re.compile(r"^… 其余 (\d+) 个可直接用 /model <模型名> 切换$"),
+     r"… \1 more models available via /model <name>"),
+    (re.compile(r"^(\[\d+\] \S+)（当前）$"), r"\1 (current)"),
+    (re.compile(r"^已从服务端获取 (\d+) 个聊天模型（已过滤 (\d+) 个非聊天模型）$"),
+     r"Fetched \1 chat models from server (\2 non-chat models filtered)"),
+    (re.compile(r"^切换模型 · (.+)（服务端 /models）$"), r"Switch model · \1 (server /models)"),
+    (re.compile(r"^思考强度 · (.+) · 服务端未枚举档位（可选 default/none 或手动透传）· 仅本次运行有效$"),
+     r"Effort · \1 · levels not enumerated by server (default/none or manual passthrough) · session only"),
+    (re.compile(r"^思考强度 · (.+) · 协议固定档位（默认 / 关）· 仅本次运行有效$"),
+     r"Effort · \1 · protocol fixed levels (default / off) · session only"),
+    (re.compile(r"^协议固定可选项：default\|none（服务端 /models 未列出档位枚举；也可用 /effort <档位名> 直接透传给服务端，由服务端决定是否支持）(；服务端默认：.*)?$"),
+     lambda m: ("Protocol options: default|none (server /models does not enumerate levels; "
+                "you can also /effort <level> to pass straight to server for validation)"
+                + _tail_default_en(m.group(1)))),
+    (re.compile(r"^协议固定可选项：default\|none（服务端 /models 未提供该模型的具体档位列表）(；服务端默认：.*)?$"),
+     lambda m: "Protocol options: default|none (server /models did not list levels for this model)"
+               + _tail_default_en(m.group(1))),
+    (re.compile(r"^提示：(.+)$"), lambda m: "Note: " + tr_ui(m.group(1))),
+    (re.compile(r"^服务端不支持 reasoning_effort=(.+)，已省略该参数交由服务端默认处理$"),
+     r"Server rejected reasoning_effort=\1; omitted effort param to use server default"),
+    (re.compile(r"^思考预算超出该模型限制，已自动调整为 budget_tokens=(\d+)$"),
+     r"Thinking budget exceeded model limit; auto-adjusted to budget_tokens=\1"),
+    (re.compile(r"^用法：/model <模型名>，也可以 /model <序号> 选择示例模型；/model fetch 从服务端拉取实时列表。$"),
+     "Usage: /model <name> or /model <index> for presets; /model fetch pulls live models from server."),
     (re.compile(r"^(\d+) 条消息$"), r"\1 msgs"),
     (re.compile(r"^技能:(.+)$"), r"Skill:\1"),
     (re.compile(r"^输入 (\S+) → 输出 (\S+) tokens$"), r"in \1 → out \2 tokens"),
@@ -664,7 +866,7 @@ _UI_REGEX_EN: List[Any] = [
     (re.compile(r"^不发送 reasoning_effort，由服务端默认处理$"), r"Omit reasoning_effort (server default)"),
     (re.compile(r"^reasoning_effort = (.+)（服务端默认档位）$"), r"reasoning_effort = \1 (server default)"),
     (re.compile(r"^思考强度 · (.+) · 档位来自服务端 /models（默认 (.+)）· 仅本次运行有效$"),
-     r"Effort · \1 · server /models (default \2) · session only"),
+     lambda m: f"Effort · {m.group(1)} · server /models (default {tr_ui(m.group(2))}) · session only"),
     (re.compile(r"^对话列表 · (.+)$"), r"Conversations · \1"),
     (re.compile(r"^选择模型（当前 (.+)）$"), r"Select model (current: \1)"),
     (re.compile(r"^选择服务商（当前 (.+)）$"), r"Select provider (current: \1)"),
@@ -684,6 +886,13 @@ _UI_REGEX_EN: List[Any] = [
     (re.compile(r"^不发送 reasoning_effort，由服务端默认（(.+)）$"), r"Omit reasoning_effort (server default: \1)"),
     (re.compile(r"^不发送 reasoning_effort，由服务端默认处理$"), r"Omit reasoning_effort (server default)"),
 ]
+
+
+def _tail_default_en(tail: Optional[str]) -> str:
+    if not tail:
+        return ""
+    m = re.search(r"：(.*)$", tail)
+    return "; server default: " + (m.group(1) if m else "")
 
 
 def tr_ui(s: Any) -> str:
@@ -788,8 +997,10 @@ TUI_HELP_LINES_EN: List[str] = [
     "  /store rm <index|path> · /store merge [target] · /store default · /store legacy on|off",
     "",
     "Models & parameters",
-    "  /model [name|index] · /provider [name] · /temp /top_p /max [value|off]",
+    "  /model [name|index] · /model fetch (live from server /models) · /provider [name] · /temp /top_p /max [value|off]",
     "  /effort [default|none|<server-level>] · /think /stream [on|off]",
+    "  Foreign presets: openai, anthropic, gemini, xai, mistral, groq, together, azure, openrouter",
+    "  GPT-5/6 auto use max_completion_tokens & omit temperature; Claude adaptive thinking + output_config.effort; Gemini thinkingLevel",
     "  Custom / local relay API (non-Ollama): /provider add <name> <base_url> [openai|anthropic|gemini] [model]",
     "  Quick local relay: /provider local <base_url> [openai|anthropic|gemini] [model]",
     "",
@@ -832,6 +1043,7 @@ def line_help_text_en() -> str:
 
 [Model & parameters]
   /model [name|index]   Show or switch model (any model name accepted)
+  /model fetch          Pull live model list from server /models (OpenAI / Claude / Gemini / Grok etc.; filters non-chat models)
   /temp [val|off]       Set temperature (off = use API default; session only)
   /top_p [val|off]      Set top_p
   /max [val|off]        Set max_tokens
@@ -850,6 +1062,11 @@ def line_help_text_en() -> str:
   /skill del <name|idx> Delete skill
 
 [Providers & API keys]
+  Built-in foreign presets: openai (GPT-6/5), anthropic (Claude), gemini, xai (Grok), mistral,
+                            groq, together, azure (Azure OpenAI) plus openrouter
+  Foreign key env vars: OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, XAI_API_KEY,
+                        MISTRAL_API_KEY, GROQ_API_KEY, TOGETHER_API_KEY, AZURE_OPENAI_API_KEY
+  Note: OpenAI Chat Completions returns reasoning_tokens usage (not raw CoT text); CoT display works for Claude/Gemini/DeepSeek.
   /provider             List providers (* = active)
   /provider <name>      Switch provider
   /provider add <name> <base_url> [openai|anthropic|gemini] [model]   Add custom provider
@@ -955,6 +1172,15 @@ def load_config() -> Dict[str, Any]:
                 cur["requires_key"] = False
                 if not cur.get("label") or cur.get("label") in ("自定义", name):
                     cur["label"] = base["label"]
+            elif base.get("models"):
+                # 把新版内置型号补充进示例列表（放前面方便选新型号），同时保留用户自己加过的型号；
+                # 绝不改动用户当前选中的 cfg["model"]、default_model、api_key 或 base_url。
+                merged: List[str] = []
+                for m in list(base["models"]) + [str(x) for x in (cur.get("models") or [])]:
+                    m = str(m)
+                    if m and m not in merged:
+                        merged.append(m)
+                cur["models"] = merged
         providers[name].pop("_ephemeral", None)
         providers[name].pop("_cli_key", None)
 
@@ -1022,6 +1248,47 @@ def join_url(base: str, suffix: str) -> str:
     if b.endswith(suffix):
         return b
     return b + suffix
+
+
+def is_azure_openai_base(base_url: str) -> bool:
+    """判断是否为 Azure OpenAI（或 Azure AI Foundry 托管 OpenAI）端点。"""
+    try:
+        u = urllib.parse.urlsplit(str(base_url or "").strip())
+    except Exception:
+        return False
+    host = (u.hostname or "").lower()
+    path = (u.path or "").lower()
+    return (host.endswith(".openai.azure.com")
+            or host.endswith(".cognitiveservices.azure.com")
+            or "/openai/deployments/" in path)
+
+
+def openai_endpoint_url(base_url: str, suffix: str) -> str:
+    """构造 OpenAI 兼容端点 URL：正确处理带 ?api-version= 的地址、已带 /chat/completions
+    的地址，以及 Azure OpenAI deployment 地址（Azure 模型列表在 /openai/models）。"""
+    raw = str(base_url or "").strip()
+    if not raw:
+        return ""
+    try:
+        u = urllib.parse.urlsplit(raw)
+    except Exception:
+        return join_url(raw, suffix)
+    path = (u.path or "").rstrip("/")
+    is_azure = is_azure_openai_base(raw)
+    for tail in ("/chat/completions", "/models"):
+        if path.endswith(tail):
+            path = path[:-len(tail)]
+            break
+    if suffix == "/models" and "/openai/deployments/" in path.lower():
+        idx = path.lower().index("/openai/deployments/")
+        path = path[:idx] + "/openai/models"
+    else:
+        path = path + suffix
+    q = urllib.parse.parse_qsl(u.query, keep_blank_values=True)
+    if is_azure and not any(k.lower() == "api-version" for k, _ in q):
+        q.append(("api-version", "2024-10-21"))
+    query = urllib.parse.urlencode(q) if q else ""
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, path, query, ""))
 
 
 def normalize_base_url(url: str) -> str:
@@ -1311,54 +1578,333 @@ def http_post(url: str, headers: Dict[str, str], body_bytes: bytes, timeout: flo
     raise last_err or ApiError("请求失败")
 
 
-def fetch_model_catalog(provider_name: str, p: Dict[str, Any], key: str,
-                        timeout: float, opener: urllib.request.OpenerDirector) -> List[Dict[str, Any]]:
-    """GET {base_url}/models，读取服务端模型元数据（思考强度档位以服务端返回为准）。"""
-    protocol = str(p.get("protocol") or "openai").strip().lower()
-    if protocol != "openai":
-        raise ApiError("当前协议（%s）不支持查询思考强度档位；仅 OpenAI 兼容接口提供 /models 元数据" % protocol)
-    if not key and p.get("requires_key", True):
-        raise ApiError("当前服务商未设置 API Key，无法向服务端获取思考强度档位")
-    base = str(p.get("base_url") or "").strip().rstrip("/")
-    if base.endswith("/chat/completions"):
-        base = base[:-len("/chat/completions")]
-    if not base:
-        raise ApiError("当前服务商未配置 base_url，无法获取思考强度档位")
-    url = join_url(base, "/models")
-    headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
-    if key:
-        headers["Authorization"] = "Bearer " + key
-    req = urllib.request.Request(url, headers=headers, method="GET")
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        raw_err = ""
+def http_get(url: str, headers: Dict[str, str], timeout: float,
+             opener: urllib.request.OpenerDirector) -> str:
+    """带有限重试的 GET 请求，返回响应文本（错误统一转 ApiError，含 HTTP 状态与原文）。"""
+    last_err: Optional[ApiError] = None
+    req_timeout = min(20.0, max(3.0, timeout))
+    for attempt in range(3):
+        req = urllib.request.Request(url, headers=headers, method="GET")
         try:
-            raw_err = e.read().decode("utf-8", "replace")
-        except Exception:
-            pass
-        raise ApiError(friendly_error(e.code, raw_err), status=e.code, raw=raw_err) from None
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        reason = getattr(e, "reason", None) or e
-        raise ApiError(_network_error_message(url, reason), status=None) from None
+            with opener.open(req, timeout=req_timeout) as resp:
+                return resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            try:
+                raw = e.read().decode("utf-8", "replace")
+            except Exception:
+                raw = ""
+            err = ApiError(friendly_error(e.code, raw), status=e.code, raw=raw,
+                           retry_after=_retry_after(e.headers))
+            last_err = err
+            if e.code in RETRY_STATUS and attempt < 2:
+                wait = err.retry_after if err.retry_after is not None else (0.6 * (2 ** attempt))
+                time.sleep(min(wait, 5.0))
+                continue
+            raise err from None
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            reason = getattr(e, "reason", None) or e
+            err = ApiError(_network_error_message(url, reason), status=None)
+            last_err = err
+            if attempt < 2:
+                time.sleep(0.5 * (2 ** attempt))
+                continue
+            raise err from None
+    raise last_err or ApiError("网络请求失败")
+
+
+def _append_query_params(url: str, params: List[Tuple[str, str]]) -> str:
+    u = urllib.parse.urlsplit(url)
+    q = urllib.parse.parse_qsl(u.query, keep_blank_values=True) + list(params)
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, urllib.parse.urlencode(q), u.fragment))
+
+
+def _models_catalog_headers(p: Dict[str, Any], key: str, protocol: str) -> Dict[str, str]:
+    headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
+    if protocol == "anthropic":
+        if key:
+            headers["x-api-key"] = key
+        headers["anthropic-version"] = "2023-06-01"
+    elif protocol == "gemini":
+        if key:
+            headers["x-goog-api-key"] = key
+    elif is_azure_openai_base(str(p.get("base_url") or "")):
+        if key:
+            headers["api-key"] = key
+    elif key:
+        headers["Authorization"] = "Bearer " + key
+    return headers
+
+
+def fetch_model_catalog(provider_name: str, p: Dict[str, Any], key: str,
+                        timeout: float, opener: urllib.request.OpenerDirector,
+                        err_prefix: str = "无法从服务端获取思考强度档位") -> List[Dict[str, Any]]:
+    """GET 服务端模型目录，返回每项含 id 的字典列表。
+
+    支持 openai（含 Azure OpenAI / 本地反代）、anthropic（/v1/models）、gemini（/models）三种原生协议。
+    """
+    protocol = str(p.get("protocol") or "openai").strip().lower()
+    if protocol not in ("openai", "anthropic", "gemini"):
+        raise ApiError(f"{err_prefix}：当前协议（{protocol}）不支持拉取模型列表")
+    if not key and p.get("requires_key", True):
+        raise ApiError(f"{err_prefix}：当前服务商未设置 API Key，无法向服务端获取模型列表")
+    base = str(p.get("base_url") or "").strip().rstrip("/")
+    if not base:
+        raise ApiError(f"{err_prefix}：当前服务商未配置 base_url")
+    headers = _models_catalog_headers(p, key, protocol)
     try:
-        obj = json.loads(raw)
-    except Exception:
-        raise ApiError("服务端 /models 返回的不是有效 JSON") from None
-    data = obj.get("data") if isinstance(obj, dict) else obj
-    if not isinstance(data, list):
-        raise ApiError("服务端 /models 返回格式异常（缺少 data 列表）")
-    return [x for x in data if isinstance(x, dict)]
+        if protocol == "openai":
+            url = openai_endpoint_url(base, "/models")
+            obj = json.loads(http_get(url, headers, timeout, opener))
+            data = None
+            if isinstance(obj, dict):
+                data = obj.get("data")
+                if data is None and isinstance(obj.get("value"), list):
+                    data = obj["value"]
+            elif isinstance(obj, list):
+                data = obj
+            if not isinstance(data, list):
+                raise ApiError(f"{err_prefix}：服务端 /models 返回格式异常（缺少 data 列表）")
+            out: List[Dict[str, Any]] = []
+            for x in data:
+                if isinstance(x, dict):
+                    d = dict(x)
+                    mid = d.get("id") or d.get("model")
+                    if mid:
+                        d["id"] = str(mid)
+                        out.append(d)
+            return out
+        if protocol == "anthropic":
+            items: List[Dict[str, Any]] = []
+            after_id = ""
+            for _ in range(4):
+                params = [("limit", "1000")] + ([("after_id", after_id)] if after_id else [])
+                url = _append_query_params(join_url(base, "/models"), params)
+                obj = json.loads(http_get(url, headers, timeout, opener))
+                data = obj.get("data") if isinstance(obj, dict) else None
+                if not isinstance(data, list):
+                    raise ApiError(f"{err_prefix}：Anthropic /v1/models 返回缺少 data 列表")
+                for x in data:
+                    if isinstance(x, dict) and x.get("id"):
+                        d = dict(x)
+                        d["id"] = str(d["id"])
+                        items.append(d)
+                if isinstance(obj, dict) and obj.get("has_more") and data and isinstance(data[-1], dict):
+                    after_id = str(data[-1].get("id") or "")
+                    if after_id:
+                        continue
+                break
+            return items
+        # gemini
+        items = []
+        page_token = ""
+        for _ in range(5):
+            params = [("pageSize", "1000")] + ([("pageToken", page_token)] if page_token else [])
+            url = _append_query_params(join_url(base, "/models"), params)
+            obj = json.loads(http_get(url, headers, timeout, opener))
+            data = obj.get("models") if isinstance(obj, dict) else None
+            if not isinstance(data, list):
+                raise ApiError(f"{err_prefix}：Gemini /models 返回缺少 models 列表")
+            for x in data:
+                if isinstance(x, dict):
+                    mid = str(x.get("name") or x.get("id") or "")
+                    if mid.startswith("models/"):
+                        mid = mid[len("models/"):]
+                    if mid:
+                        d = dict(x)
+                        d["id"] = mid
+                        items.append(d)
+            if isinstance(obj, dict) and obj.get("nextPageToken"):
+                page_token = str(obj["nextPageToken"])
+                continue
+            break
+        return items
+    except ApiError as e:
+        if e.message.startswith(err_prefix):
+            raise
+        raise ApiError(f"{err_prefix}：{e.message}", status=e.status, raw=e.raw) from None
+    except json.JSONDecodeError:
+        raise ApiError(f"{err_prefix}：/models 返回的不是有效 JSON") from None
+
+
+_NON_CHAT_MODEL_MARKERS = (
+    "embed", "tts", "whisper", "transcribe", "transcription", "realtime", "audio", "speech",
+    "voice", "image", "dall-e", "imagen", "sora", "veo-", "lyria", "moderation", "rerank",
+    "babbage", "similarity", "aqa",
+)
+
+
+def filter_chat_model_ids(models: List[Dict[str, Any]]) -> List[str]:
+    """从服务端模型目录筛出适合纯文本聊天的模型 id（剔除嵌入/语音/绘图/审核等非聊天模型）。"""
+    out: List[str] = []
+    for item in models or []:
+        if not isinstance(item, dict):
+            continue
+        mid = str(item.get("id") or "").strip()
+        if not mid:
+            continue
+        methods = item.get("supportedGenerationMethods")
+        if isinstance(methods, list) and methods:
+            if not any(m in ("generateContent", "streamGenerateContent") for m in methods):
+                continue
+        ml = mid.lower()
+        if any(mark in ml for mark in _NON_CHAT_MODEL_MARKERS):
+            continue
+        if mid not in out:
+            out.append(mid)
+    return out
+
+
+def fetch_live_chat_models(cfg: Dict[str, Any], opener: urllib.request.OpenerDirector,
+                           provider_name: Optional[str] = None) -> Tuple[List[str], int, int]:
+    """向服务端拉取实时聊天模型列表：返回 (聊天模型 id 列表, 原始条目数, 被过滤的非聊天条目数)。"""
+    name = provider_name or cfg.get("provider") or ""
+    p = (cfg.get("providers") or {}).get(name) or {}
+    key, _ = resolve_key(name, p)
+    timeout = float(cfg.get("timeout") or 300)
+    catalog = fetch_model_catalog(name, p, key, timeout, opener,
+                                  err_prefix="无法从服务端拉取模型列表")
+    ids = filter_chat_model_ids(catalog)
+    return ids, len(catalog), max(0, len(catalog) - len(ids))
+
+
+def _parse_effort_levels_from_error(text: str) -> List[str]:
+    """从服务端 400 校验错误原文里提取它声明支持的 effort 枚举值（绝不本地写死档位）。"""
+    if not text:
+        return []
+    markers = [
+        r"supported\s+values\s*(?:are|:)?\s*[:=]?\s*",
+        r"valid\s+(?:enum\s+)?values\s*(?:are|:)?\s*[:=]?\s*",
+        r"allowed\s+values\s*(?:are|:)?\s*[:=]?\s*",
+        r"input\s+should\s+be\s*",
+        r"(?:must\s+be|expected|choose)\s+one\s+of\s*[:=]?\s*",
+        r"expected\s+one\s+of\s*[:=]?\s*",
+    ]
+    stop = {
+        "value", "values", "supported", "valid", "allowed", "expected", "one", "of", "or", "and",
+        "be", "must", "is", "are", "type", "string", "enum", "field", "parameter", "param",
+        "reasoning", "effort", "reasoning_effort", "input", "should", "but", "got", "received",
+        "instead", "default", "true", "false", "null", "invalid", "input_value", "input_type",
+        "thinking", "level", "levels", "list", "str", "int", "given", "found", "please", "use",
+        "at", "in", "to", "with", "on", "for", "the", "a", "an", "server", "error", "code",
+    }
+    core_levels = {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+    out: List[str] = []
+    low_text = text.lower()
+    for pat in markers:
+        for m in re.finditer(pat, low_text):
+            seg = text[m.end():m.end() + 320].split("\n")[0]
+            seg = re.split(r"\s+(?:for|in)\s+['\"]?(?:reasoning|output_config|generation)", seg)[0]
+            cands: List[str] = re.findall(r"['\"`]([A-Za-z][A-Za-z0-9_-]{0,23})['\"`]", seg)
+            if not cands:
+                cands = re.findall(r"\b[A-Za-z][A-Za-z0-9_-]{1,23}\b", seg)
+            batch: List[str] = []
+            for c in cands:
+                cl = c.lower()
+                if cl in stop or cl in ("none", "default"):
+                    continue
+                if len(cl) > 16 or "_" in cl or not re.match(r"^[a-z][a-z0-9]*$", cl):
+                    continue
+                if cl in core_levels:
+                    if cl not in batch:
+                        batch.append(cl)
+                elif any(x in core_levels for x in batch) and (f"'{c}'" in seg or f'"{c}"' in seg):
+                    if cl not in batch:
+                        batch.append(cl)
+            if any(x in core_levels for x in batch) or any(x in core_levels for x in out):
+                for lv in batch:
+                    if lv not in out:
+                        out.append(lv)
+    return out
+
+
+def _probe_effort_levels(provider_name: str, p: Dict[str, Any], key: str, model: str,
+                         timeout: float, opener: urllib.request.OpenerDirector) -> Dict[str, Any]:
+    """当官方 /models 不列 effort.supported_levels 时，向服务端发一次最小参数校验请求（哨兵档位值），
+    从服务端 400 错误里它声明的枚举列表中解析真实档位。参数校验在生成前失败、不消耗正常输出 token；
+    若服务端忽略非法值返回 200，max_tokens 上限限制在 16。绝不本地写死各厂商档位列表。"""
+    protocol = str(p.get("protocol") or "openai").strip().lower()
+    timeout_s = min(20.0, max(5.0, timeout))
+    try:
+        if protocol == "anthropic":
+            url = join_url(p.get("base_url") or "", "/messages")
+            headers = {
+                "Content-Type": "application/json",
+                "anthropic-version": "2023-06-01",
+                "User-Agent": USER_AGENT,
+            }
+            if key:
+                headers["x-api-key"] = key
+            body = {
+                "model": model, "max_tokens": 16, "stream": False,
+                "messages": [{"role": "user", "content": "ping"}],
+                "thinking": {"type": "adaptive"},
+                "output_config": {"effort": "__aichat_probe__"},
+            }
+            with_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            resp = http_post(url, headers, with_bytes, timeout_s, opener)
+            resp.close()
+            return {"supported_levels": [], "default_level": None, "has_server_levels": False,
+                    "allow_passthrough": True}
+        if protocol == "gemini":
+            base = str(p.get("base_url") or "").rstrip("/")
+            url = f"{base}/models/{urllib.parse.quote(model, safe='')}:generateContent"
+            headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
+            if key:
+                headers["x-goog-api-key"] = key
+            body = {
+                "contents": [{"role": "user", "parts": [{"text": "ping"}]}],
+                "generationConfig": {
+                    "maxOutputTokens": 16,
+                    "thinkingConfig": {"thinkingLevel": "AICHAT_INVALID_LEVEL_PROBE"},
+                },
+            }
+            resp = http_post(url, headers, json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                             timeout_s, opener)
+            resp.close()
+            return {"supported_levels": [], "default_level": None, "has_server_levels": False,
+                    "allow_passthrough": True}
+        # openai 兼容（含 xAI）
+        headers = _openai_headers(key, False, p)
+        body = _openai_body(provider_name, p, model, "", [{"role": "user", "content": "ping"}],
+                            False, None, None, 16, reasoning_effort="__aichat_probe__")
+        url = openai_endpoint_url(p.get("base_url") or "", "/chat/completions")
+        resp = http_post(url, headers, json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                         timeout_s, opener)
+        resp.close()
+        return {"supported_levels": [], "default_level": None, "has_server_levels": False,
+                "allow_passthrough": True}
+    except ApiError as e:
+        if e.status == 404:
+            raise ApiError(f"无法从服务端获取思考强度档位：{e.message}", status=404, raw=e.raw) from None
+        if e.status not in (400, 422):
+            raise ApiError(f"无法从服务端获取思考强度档位（服务端校验失败）：{e.message}") from None
+        raw_err = (e.raw or "") + "\n" + (e.message or "")
+        levels = _parse_effort_levels_from_error(raw_err)
+        if levels:
+            return {"supported_levels": levels, "default_level": None, "has_server_levels": True,
+                    "allow_passthrough": False, "source": "server_validation"}
+        allow_pass = True
+        low = raw_err.lower()
+        if protocol == "anthropic" and "adaptive" in low and (
+                "not support" in low or "unsupported" in low or "only" in low):
+            allow_pass = False
+        return {"supported_levels": [], "default_level": None, "has_server_levels": False,
+                "allow_passthrough": allow_pass}
 
 
 def fetch_effort_meta(provider_name: str, p: Dict[str, Any], key: str, model: str,
                       timeout: float, opener: urllib.request.OpenerDirector) -> Dict[str, Any]:
     models = fetch_model_catalog(provider_name, p, key, timeout, opener)
     meta = extract_effort_meta(models, model, provider_name)
-    if not meta:
-        raise ApiError(f"服务端 /models 未提供模型「{model}」的思考强度档位（effort 元数据）")
-    return meta
+    if meta:
+        out = dict(meta)
+        out["has_server_levels"] = True
+        return out
+    # 原生推理服务商（OpenAI GPT / Claude / Gemini / xAI 内置预设）官方 /models 通常不列 effort 枚举：
+    # 向服务端参数校验层索要真实档位；DeepSeek 与自定义/本地服务商维持严格规则，绝不本地编造档位。
+    if provider_name in NATIVE_EFFORT_PROVIDERS and p.get("builtin"):
+        return _probe_effort_levels(provider_name, p, key, model, timeout, opener)
+    raise ApiError(f"服务端 /models 未提供模型「{model}」的思考强度档位（effort 元数据）")
 
 
 def cached_effort_meta(cfg: Dict[str, Any], opener: urllib.request.OpenerDirector,
@@ -1390,6 +1936,7 @@ class ChatResult:
     finish_reason: Optional[str] = None
     model: str = ""
     interrupted: bool = False
+    warnings: List[str] = field(default_factory=list)
 
 
 def _as_text(v: Any) -> str:
@@ -1461,6 +2008,15 @@ def _merge_consecutive(messages: List[Dict[str, Any]]) -> List[Dict[str, str]]:
 # ---------------------------------------------------------------------------
 # 三种协议：请求构造 + 流式/非流式解析
 # ---------------------------------------------------------------------------
+def _is_openai_strict_reasoning(model: str) -> bool:
+    """OpenAI 原生推理模型（o1/o3/o4、gpt-5/gpt-6 非 chat 变体）：
+    不支持自定义 temperature/top_p，且输出上限参数用 max_completion_tokens。"""
+    b = str(model or "").strip().lower().split("/")[-1]
+    if "-chat" in b:
+        return False
+    return bool(re.match(r"^(o1|o3|o4)(-|$)", b) or re.match(r"^gpt-[56](?:\.\d+)?(?:-|$)", b))
+
+
 def _openai_body(provider_name: str, p: Dict[str, Any], model: str, system: str,
                  messages: List[Dict[str, Any]], stream: bool,
                  temperature: Optional[float], top_p: Optional[float],
@@ -1475,69 +2031,110 @@ def _openai_body(provider_name: str, p: Dict[str, Any], model: str, system: str,
             msgs.append({"role": role, "content": m.get("content") or ""})
     body: Dict[str, Any] = {"model": model, "messages": msgs, "stream": bool(stream)}
 
-    # DeepSeek 的推理模型不支持 temperature / top_p，不发送这两个参数
-    m_low = str(model).lower()
-    skip_sampling = (provider_name == "deepseek" and "reasoner" in m_low)
+    base_low = str(p.get("base_url") or "").lower()
+    openai_native = (provider_name in ("openai", "azure")
+                     or "api.openai.com" in base_low
+                     or is_azure_openai_base(base_low))
+    strict_reasoning = _is_openai_strict_reasoning(model)
+
+    # DeepSeek reasoner 与 OpenAI o 系 / GPT-5 / GPT-6 推理模型不支持自定义 temperature / top_p
+    skip_sampling = ((provider_name == "deepseek" and "reasoner" in str(model).lower())
+                     or (strict_reasoning and openai_native))
     if not skip_sampling:
         if temperature is not None:
             body["temperature"] = float(temperature)
         if top_p is not None:
             body["top_p"] = float(top_p)
     if max_tokens:
-        body["max_tokens"] = int(max_tokens)
+        if strict_reasoning and openai_native:
+            body["max_completion_tokens"] = int(max_tokens)
+        else:
+            body["max_tokens"] = int(max_tokens)
     if reasoning_effort:
-        # DeepSeek 官方 Chat Completions：reasoning_effort = none / low / high / max
-        # none 关闭思考，low/high/max 开启思考；不传则交给服务端默认。
+        # Chat Completions 顶层 reasoning_effort：DeepSeek 为 none/low/high/max，
+        # OpenAI 为 none/minimal/low/medium/high/xhigh（以服务端返回的档位为准）。
         body["reasoning_effort"] = reasoning_effort
     if stream and p.get("include_usage", True):
         body["stream_options"] = {"include_usage": True}
     return body
 
 
-def _openai_headers(key: str, stream: bool) -> Dict[str, str]:
+def _openai_headers(key: str, stream: bool, p: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
     h = {
         "Content-Type": "application/json",
         "Accept": "text/event-stream" if stream else "application/json",
         "User-Agent": USER_AGENT,
     }
-    if key:
+    if p and is_azure_openai_base(str(p.get("base_url") or "")):
+        if key:
+            h["api-key"] = key
+    elif key:
         h["Authorization"] = "Bearer " + key
     return h
 
 
 def _openai_send(p: Dict[str, Any], key: str, body: Dict[str, Any], stream: bool,
-                 timeout: float, opener: urllib.request.OpenerDirector):
-    """发送 OpenAI 兼容请求；遇到 stream_options / max_tokens / temperature 不兼容时自动降级重试。"""
-    url = join_url(p.get("base_url", ""), "/chat/completions")
-    headers = _openai_headers(key, stream)
+                 timeout: float, opener: urllib.request.OpenerDirector,
+                 notes: Optional[List[str]] = None):
+    """发送 OpenAI 兼容请求；遇到不兼容的参数/角色时按服务端 400 提示自动降级重试。"""
+    url = openai_endpoint_url(p.get("base_url", ""), "/chat/completions")
+    headers = _openai_headers(key, stream, p)
     cur = dict(body)
+    cur["messages"] = [dict(m) for m in body.get("messages") or []]
     tries = 0
+    bad_words = ("unsupported", "not support", "不支持", "unrecognized", "unknown",
+                 "invalid", "unexpected", "does not", "only the default", "not allowed")
     while True:
         payload = json.dumps(cur, ensure_ascii=False).encode("utf-8")
         try:
             return http_post(url, headers, payload, timeout, opener)
         except ApiError as e:
-            if e.status != 400 or tries >= 4:
+            if e.status != 400 or tries >= 6:
                 raise
             low = (str(e.message) + " " + (e.raw or "")).lower()
             changed = False
+            cur_eff = str(cur.get("reasoning_effort") or "")
+            eff_mentioned = ("reasoning_effort" in low or "reasoning.effort" in low
+                             or (bool(cur_eff) and (f"'{cur_eff}'" in low or f'"{cur_eff}"' in low) and "value" in low))
             if "stream_options" in low and "stream_options" in cur:
                 cur.pop("stream_options", None)
                 changed = True
             elif "max_completion_tokens" in low and "max_tokens" in cur:
                 cur["max_completion_tokens"] = cur.pop("max_tokens")
                 changed = True
-            elif "reasoning_effort" in low and "reasoning_effort" in cur and any(
-                    w in low for w in ("unsupported", "not support", "不支持", "unrecognized", "unknown", "invalid", "unexpected")):
+            elif "max_tokens" in low and "max_completion_tokens" in cur and any(w in low for w in bad_words):
+                cur["max_tokens"] = cur.pop("max_completion_tokens")
+                changed = True
+            elif (cur.get("reasoning_effort") == "max" and eff_mentioned
+                  and ("unsupported_value" in low or any(w in low for w in bad_words))):
+                # OpenAI 官方指南：Chat Completions 下 max 被拒（unsupported_value）时改用 xhigh
+                cur["reasoning_effort"] = "xhigh"
+                if notes is not None:
+                    notes.append("服务端在 Chat Completions 下不支持 reasoning_effort=max，已按官方建议改用 xhigh")
+                changed = True
+            elif eff_mentioned and "reasoning_effort" in cur and any(
+                    w in low for w in bad_words + ("unrecognized",)):
+                dropped = str(cur.get("reasoning_effort") or "")
                 cur.pop("reasoning_effort", None)
+                if notes is not None:
+                    if dropped == "none":
+                        notes.append("服务端不支持 reasoning_effort=none（无法关闭思考），已省略该参数交由服务端默认处理")
+                    else:
+                        notes.append(f"服务端不支持 reasoning_effort={dropped}，已省略该参数交由服务端默认处理")
                 changed = True
             elif "temperature" in low and "temperature" in cur and any(
-                    w in low for w in ("unsupported", "not support", "不支持", "unrecognized", "unknown")):
+                    w in low for w in bad_words + ("default",)):
                 cur.pop("temperature", None)
                 changed = True
             elif "top_p" in low and "top_p" in cur and any(
-                    w in low for w in ("unsupported", "not support", "不支持", "unrecognized", "unknown")):
+                    w in low for w in bad_words + ("default",)):
                 cur.pop("top_p", None)
+                changed = True
+            elif ("developer" in low and "system" in low and "role" in low and cur.get("messages")
+                  and cur["messages"][0].get("role") == "system"):
+                cur["messages"][0]["role"] = "developer"
+                if notes is not None:
+                    notes.append("该模型要求使用 developer 角色替代 system，已自动转换")
                 changed = True
             if not changed:
                 raise
@@ -1615,8 +2212,13 @@ def _openai_chat(provider_name: str, p: Dict[str, Any], key: str, model: str, *,
                  reasoning_effort: Optional[str] = None) -> ChatResult:
     body = _openai_body(provider_name, p, model, system, messages, stream,
                         temperature, top_p, max_tokens, reasoning_effort=reasoning_effort)
-    resp = _openai_send(p, key, body, stream, timeout, opener)
-    result = ChatResult(model=model)
+    warnings: List[str] = []
+    if temperature is not None and "temperature" not in body and _is_openai_strict_reasoning(model):
+        warnings.append("该推理模型不支持自定义 temperature，已按服务端默认发送")
+    if top_p is not None and "top_p" not in body and _is_openai_strict_reasoning(model):
+        warnings.append("该推理模型不支持自定义 top_p，已按服务端默认发送")
+    resp = _openai_send(p, key, body, stream, timeout, opener, notes=warnings)
+    result = ChatResult(model=model, warnings=warnings)
 
     if stream:
         def handle(payload: str) -> None:
@@ -1677,12 +2279,98 @@ def _openai_chat(provider_name: str, p: Dict[str, Any], key: str, model: str, *,
 
 
 # ------------------------------ Anthropic ---------------------------------
+def _anthropic_level_budget(level: str, max_tokens: int) -> int:
+    base = {"minimal": 1024, "low": 2048, "medium": 8192,
+            "high": 16384, "xhigh": 24576, "max": 32768}.get(str(level or "").lower(), 8192)
+    cap = max(1024, int(max_tokens or 16000) - 1024)
+    return max(1024, min(base, cap))
+
+
+def _anthropic_send_adapt(url: str, headers: Dict[str, str], body: Dict[str, Any],
+                          timeout: float, opener: urllib.request.OpenerDirector,
+                          effort: Optional[str], warnings: List[str]):
+    """发送 Anthropic /messages，遇到 thinking 参数不兼容（如旧模型不支持 adaptive、
+    Opus 4.7 之外模型对 disabled 的限制、adaptive 与 temperature 冲突等）按 400 原文自动降级。"""
+    cur = json.loads(json.dumps(body, ensure_ascii=False))
+    tries = 0
+    while True:
+        payload = json.dumps(cur, ensure_ascii=False).encode("utf-8")
+        try:
+            return http_post(url, headers, payload, timeout, opener)
+        except ApiError as e:
+            if e.status not in (400, 422) or tries >= 5:
+                raise
+            low = (str(e.message) + " " + (e.raw or "")).lower()
+            bad = ("not support" in low or "unsupported" in low
+                   or "unrecognized" in low or "extra" in low or "not allowed" in low
+                   or "not permitted" in low or "does not" in low or "invalid" in low)
+            thinking = cur.get("thinking") if isinstance(cur.get("thinking"), dict) else {}
+            ttype = thinking.get("type")
+            changed = False
+            # 1) adaptive + output_config：若服务端只报 output_config 不支持，先去掉 output_config 保留 adaptive
+            if ttype == "adaptive" and "output_config" in cur and "output_config" in low and bad:
+                cur.pop("output_config", None)
+                warnings.append("服务端未接受 output_config.effort，已仅开启 adaptive thinking")
+                changed = True
+            # 2) 模型不支持 adaptive thinking（如 Sonnet 4.5 / Haiku 4.5 仅支持 enabled + budget_tokens）→ 回退手动预算
+            elif ttype == "adaptive" and ("adaptive" in low or "budget_tokens" in low
+                                         or "thinking" in low and "enabled" in low) and (
+                    "not support" in low or "unsupported" in low or "only" in low
+                    or "enabled" in low or "budget_tokens" in low):
+                lv = str((cur.get("output_config") or {}).get("effort") or effort or "medium")
+                mt = int(cur.get("max_tokens") or 16000)
+                if mt < 16384:
+                    mt = 16384
+                    cur["max_tokens"] = mt
+                budget = _anthropic_level_budget(lv, mt)
+                cur["thinking"] = {"type": "enabled", "budget_tokens": budget}
+                cur.pop("output_config", None)
+                warnings.append("该模型不支持 adaptive thinking，已自动回退为 budget_tokens 扩展思考")
+                changed = True
+            # 3) budget_tokens 超出允许范围：调整到合法区间
+            elif ttype == "enabled" and "budget_tokens" in low and ("max_tokens" in low or "1024" in low or "less" in low or "greater" in low):
+                mt = max(2048, int(cur.get("max_tokens") or 16000))
+                old_b = int(thinking.get("budget_tokens") or 4096)
+                new_b = max(1024, min(old_b, mt - 1024))
+                cur["max_tokens"] = mt
+                if new_b != old_b:
+                    cur["thinking"] = {"type": "enabled", "budget_tokens": new_b}
+                    warnings.append(f"思考预算超出该模型限制，已自动调整为 budget_tokens={new_b}")
+                    changed = True
+            # 4) Mythos 等模型不支持 thinking=disabled：去掉 disabled 交服务端默认
+            elif ttype == "disabled" and ("thinking" in low or "disabled" in low) and (
+                    bad or "adaptive" in low or "only" in low):
+                cur.pop("thinking", None)
+                warnings.append("该模型不支持显式关闭思考（thinking=disabled），已交由服务端默认处理")
+                changed = True
+            # 5) 思考模式下拒绝 temperature / top_p
+            elif (ttype in ("adaptive", "enabled")) and ("temperature" in low or "top_p" in low) and (
+                    ("temperature" in cur) or ("top_p" in cur)):
+                if "temperature" in cur:
+                    cur.pop("temperature", None)
+                if "top_p" in cur:
+                    cur.pop("top_p", None)
+                warnings.append("思考模式下服务端不接受自定义 temperature/top_p，已按默认采样发送")
+                changed = True
+            # 6) 非思考请求里的普通 temperature/top_p 参数不兼容兜底
+            elif "temperature" in low and "temperature" in cur and bad:
+                cur.pop("temperature", None)
+                changed = True
+            elif "top_p" in low and "top_p" in cur and bad:
+                cur.pop("top_p", None)
+                changed = True
+            if not changed:
+                raise
+            tries += 1
+
+
 def _anthropic_chat(p: Dict[str, Any], key: str, model: str, *,
                     system: str, messages: List[Dict[str, Any]], stream: bool,
                     temperature: Optional[float], top_p: Optional[float], max_tokens: Optional[int],
                     timeout: float, opener: urllib.request.OpenerDirector,
                     on_reasoning: Optional[Callable[[str], None]],
-                    on_text: Optional[Callable[[str], None]]) -> ChatResult:
+                    on_text: Optional[Callable[[str], None]],
+                    reasoning_effort: Optional[str] = None) -> ChatResult:
     url = join_url(p.get("base_url", ""), "/messages")
     headers = {
         "Content-Type": "application/json",
@@ -1693,23 +2381,36 @@ def _anthropic_chat(p: Dict[str, Any], key: str, model: str, *,
     if key:
         headers["x-api-key"] = key
     msgs = _merge_consecutive(messages)
+    effort = parse_effort_input(reasoning_effort)
+    thinking_on = bool(effort and effort != "none")
     body: Dict[str, Any] = {
         "model": model,
-        "max_tokens": int(max_tokens) if max_tokens else 4096,
+        "max_tokens": int(max_tokens) if max_tokens else (16000 if thinking_on else 4096),
         "messages": msgs,
         "stream": bool(stream),
     }
     if system and system.strip():
         body["system"] = system
-    # Anthropic 的 temperature 范围是 0~1；temperature 与 top_p 建议只设置其一
-    if temperature is not None:
-        body["temperature"] = max(0.0, min(1.0, float(temperature)))
-    elif top_p is not None:
-        body["top_p"] = max(0.0, min(1.0, float(top_p)))
+    warnings: List[str] = []
+    if effort == "none":
+        body["thinking"] = {"type": "disabled"}
+    elif effort:
+        # Claude Opus 4.7 / 4.6、Sonnet 4.6 使用 adaptive thinking + output_config.effort；
+        # display="summarized" 让思考摘要文本在响应中返回（Opus 4.7 默认 omitted 会返回空思考）。
+        body["thinking"] = {"type": "adaptive", "display": "summarized"}
+        body["output_config"] = {"effort": effort}
+    # Anthropic 思考模式下要求默认采样（temperature=1）；非思考时 temperature 范围 0~1
+    if thinking_on:
+        if temperature is not None or top_p is not None:
+            warnings.append("Claude 思考模式下不支持自定义 temperature/top_p，已按服务端默认发送")
+    else:
+        if temperature is not None:
+            body["temperature"] = max(0.0, min(1.0, float(temperature)))
+        elif top_p is not None:
+            body["top_p"] = max(0.0, min(1.0, float(top_p)))
 
-    payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
-    resp = http_post(url, headers, payload, timeout, opener)
-    result = ChatResult(model=model)
+    resp = _anthropic_send_adapt(url, headers, body, timeout, opener, effort, warnings)
+    result = ChatResult(model=model, warnings=warnings)
 
     if not stream:
         data = _read_json(resp)
@@ -1829,12 +2530,79 @@ def _apply_gemini_obj(obj: Dict[str, Any], result: ChatResult,
             us["total"] = um["totalTokenCount"]
 
 
+def _gemini_budget_for_level(level: str, max_out: Optional[int]) -> int:
+    base = {"minimal": 512, "low": 2048, "medium": 8192,
+            "high": 24576, "xhigh": 24576, "max": 24576}.get(str(level or "").lower(), 8192)
+    if max_out:
+        return max(64, min(base, int(max_out) // 2))
+    return base
+
+
+def _gemini_send_adapt(url: str, headers: Dict[str, str], body: Dict[str, Any],
+                       timeout: float, opener: urllib.request.OpenerDirector,
+                       effort: Optional[str], warnings: List[str]):
+    """发送 Gemini generateContent：优先按官方 Gemini 3+ 规则发送 thinkingLevel，
+    若模型仅支持旧 thinkingBudget 或不支持思考参数，根据服务端 400 原文自动降级。"""
+    import copy
+    cur = copy.deepcopy(body)
+    tries = 0
+    used_budget_fallback = False
+    used_minimal_fallback = False
+    while True:
+        payload = json.dumps(cur, ensure_ascii=False).encode("utf-8")
+        try:
+            return http_post(url, headers, payload, timeout, opener)
+        except ApiError as e:
+            if e.status not in (400, 422) or tries >= 4:
+                raise
+            low = (str(e.message) + " " + (e.raw or "")).lower()
+            gen = cur.get("generationConfig") if isinstance(cur.get("generationConfig"), dict) else {}
+            tc = gen.get("thinkingConfig") if isinstance(gen.get("thinkingConfig"), dict) else None
+            if tc is None:
+                # 模型不支持 thinkingConfig 本身（非思考模型收到 thinkingConfig）
+                if "thinking" in low or "thought" in low:
+                    cur["generationConfig"].pop("thinkingConfig", None)
+                    if not cur["generationConfig"]:
+                        cur.pop("generationConfig", None)
+                    warnings.append("该模型不支持 thinkingConfig 思考参数，已交由服务端默认处理")
+                    tries += 1
+                    continue
+                raise
+            if not any(k in low for k in ("thinking", "thinkinglevel", "thinking_level", "thinkingbudget", "thinking_budget")):
+                raise
+            if effort == "none":
+                if tc.get("thinkingBudget") == 0 and not used_minimal_fallback:
+                    gen["thinkingConfig"] = {"thinkingLevel": "MINIMAL", "includeThoughts": False}
+                    used_minimal_fallback = True
+                    warnings.append("该模型不支持 thinkingBudget=0 关闭思考，已尝试最低思考档位 MINIMAL")
+                else:
+                    cur["generationConfig"].pop("thinkingConfig", None)
+                    warnings.append("该模型不支持通过参数关闭思考，已交由服务端默认处理")
+                tries += 1
+                continue
+            # 具体档位：thinkingLevel → thinkingBudget 回退 → 移除 thinkingConfig 兜底
+            if "thinkingLevel" in tc and not used_budget_fallback and (
+                    "thinkinglevel" in low or "thinking_level" in low or "thinkingconfig" in low or "invalid" in low):
+                budget = _gemini_budget_for_level(effort or "medium", gen.get("maxOutputTokens"))
+                gen["thinkingConfig"] = {"thinkingBudget": budget, "includeThoughts": True}
+                used_budget_fallback = True
+                warnings.append("该模型不支持 thinkingLevel，已自动改用 thinkingBudget 参数")
+                tries += 1
+                continue
+            cur["generationConfig"].pop("thinkingConfig", None)
+            if not cur["generationConfig"]:
+                cur.pop("generationConfig", None)
+            warnings.append("服务端拒绝了思考配置，已交由服务端默认思考行为处理")
+            tries += 1
+
+
 def _gemini_chat(p: Dict[str, Any], key: str, model: str, *,
                  system: str, messages: List[Dict[str, Any]], stream: bool,
                  temperature: Optional[float], top_p: Optional[float], max_tokens: Optional[int],
                  timeout: float, opener: urllib.request.OpenerDirector,
                  on_reasoning: Optional[Callable[[str], None]],
-                 on_text: Optional[Callable[[str], None]]) -> ChatResult:
+                 on_text: Optional[Callable[[str], None]],
+                 reasoning_effort: Optional[str] = None) -> ChatResult:
     base = (p.get("base_url") or "").rstrip("/")
     action = "streamGenerateContent?alt=sse" if stream else "generateContent"
     url = f"{base}/models/{urllib.parse.quote(model, safe='')}:{action}"
@@ -1860,12 +2628,18 @@ def _gemini_chat(p: Dict[str, Any], key: str, model: str, *,
         gen["topP"] = float(top_p)
     if max_tokens:
         gen["maxOutputTokens"] = int(max_tokens)
+    effort = parse_effort_input(reasoning_effort)
+    if effort == "none":
+        gen["thinkingConfig"] = {"thinkingBudget": 0, "includeThoughts": False}
+    elif effort:
+        # Gemini ThinkingLevel 枚举官方 JSON 值：MINIMAL / LOW / MEDIUM / HIGH
+        gen["thinkingConfig"] = {"thinkingLevel": str(effort).upper(), "includeThoughts": True}
     if gen:
         body["generationConfig"] = gen
 
-    payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
-    resp = http_post(url, headers, payload, timeout, opener)
-    result = ChatResult(model=model)
+    warnings: List[str] = []
+    resp = _gemini_send_adapt(url, headers, body, timeout, opener, effort, warnings)
+    result = ChatResult(model=model, warnings=warnings)
 
     if not stream:
         data = _read_json(resp)
@@ -1918,9 +2692,9 @@ def call_model(provider_name: str, p: Dict[str, Any], key: str, model: str, *,
         on_reasoning=on_reasoning, on_text=on_text,
     )
     if protocol == "anthropic":
-        result = _anthropic_chat(p, key, str(model).strip(), **common)
+        result = _anthropic_chat(p, key, str(model).strip(), **common, reasoning_effort=effort)
     elif protocol == "gemini":
-        result = _gemini_chat(p, key, str(model).strip(), **common)
+        result = _gemini_chat(p, key, str(model).strip(), **common, reasoning_effort=effort)
     else:
         result = _openai_chat(provider_name, p, key, str(model).strip(), **common,
                               reasoning_effort=effort)
@@ -3194,6 +3968,8 @@ class App:
                 u["last"] = {}
                 u["last_model"] = model
 
+        for _w in getattr(result, "warnings", None) or []:
+            self.note(tr_ui("提示：") + tr_ui(_w))
         meta_line = format_meta(model, elapsed, result.usage, result.finish_reason, result.interrupted)
         self.meta(meta_line)
         if self.tty:
@@ -3257,6 +4033,8 @@ class App:
         if show_r and not first_r[0]:
             sys.stderr.write("\n")
             sys.stderr.flush()
+        for _w in getattr(result, "warnings", None) or []:
+            print(tr_ui("提示：") + tr_ui(_w), file=sys.stderr)
         if not self.quiet:
             print(format_meta(model, elapsed, result.usage, result.finish_reason, result.interrupted), file=sys.stderr)
         if result.interrupted:
@@ -3292,14 +4070,18 @@ class App:
 
 【模型与参数】
   /model [名称|序号]    查看或切换模型（可填任意模型名）
+  /model fetch          实时向服务端拉取模型列表（支持 OpenAI / Claude / Gemini / Grok 等所有内置协议；自动过滤嵌入/语音/绘图模型）
   /temp [值|off]        查看 / 设置 temperature（off = 不发送，用 API 默认值）
   /top_p [值|off]       查看 / 设置 top_p
-  /max [值|off]         查看 / 设置 max_tokens（单次回答最大输出 token）
+  /max [值|off]         查看 / 设置 max_tokens（单次回答最大输出 token；OpenAI 推理模型自动改用 max_completion_tokens）
   /stream [on|off]      切换流式输出
   /think [on|off]       切换是否显示思考过程（如 deepseek-reasoner 的思维链）
   /effort [default|none|<服务端档位>]
                         设置思考强度（档位向服务端 /models 元数据获取；default = 服务端默认，
                         none = 关闭思考；OpenAI 兼容接口，仅本次有效）
+                        GPT / Grok 原生 preset 若 /models 未列档位，会向服务端发最小校验请求索取真实档位枚举；
+                        Claude 使用 adaptive thinking + output_config.effort（旧模型自动回退 budget_tokens）；
+                        Gemini 使用 thinkingConfig.thinkingLevel（旧模型自动回退 thinkingBudget）。
   /usage                查看当前会话 token 用量
   /config               查看当前配置与文件位置
 
@@ -3314,6 +4096,12 @@ class App:
   全屏界面用 /skill（或 Tab 打开命令菜单）打开技能列表管理，不占用快捷设置条。
 
 【服务商与密钥】
+  内置外模预设：openai（GPT-6/GPT-5）、anthropic（Claude 4.7/4.6）、gemini（Gemini 3.8/4）、
+               xai（Grok）、mistral（Mistral）、groq（超高速开源模型）、together（Together AI）、
+               azure（Azure OpenAI，需先用 /provider url 改成你的部署地址）以及 openrouter
+  外模 Key 环境变量：OPENAI_API_KEY、ANTHROPIC_API_KEY、GEMINI_API_KEY、XAI_API_KEY、
+                    MISTRAL_API_KEY、GROQ_API_KEY、TOGETHER_API_KEY、AZURE_OPENAI_API_KEY
+  说明：OpenAI Chat Completions 接口只返回正文与 reasoning_tokens 统计（不返回思维链原文）；思维链显示对 Claude / Gemini / DeepSeek 等有效。
   /provider                  列出所有服务商（* 为当前）
   /provider <名称>           切换服务商
   /provider add <名称> <base_url> [openai|anthropic|gemini] [模型]
@@ -3481,18 +4269,44 @@ class App:
 
     def cmd_model(self, arg: str) -> None:
         name, p = self.current_provider()
+        if (arg or "").strip().lower() in ("fetch", "pull", "refresh", "live"):
+            self.fetch_live_models()
+            return
         models = [str(x) for x in (p.get("models") or [])]
         if not arg:
             self.out(f"当前模型：{self.cfg['model']}（服务商：{name}）")
             if models:
                 self.out("示例模型：" + "   ".join(f"[{i}] {m}" for i, m in enumerate(models, 1)))
-            self.out("用法：/model <模型名>，也可以 /model <序号> 选择示例模型；支持任意模型名。")
+            self.out("用法：/model <模型名>，也可以 /model <序号> 选择示例模型；/model fetch 从服务端拉取实时列表。")
             return
-        if arg.isdigit() and models and 1 <= int(arg) <= len(models):
-            arg = models[int(arg) - 1]
+        if arg.isdigit():
+            live = getattr(self, "_live_models", None) or []
+            idx = int(arg)
+            if 1 <= idx <= len(live):
+                arg = live[idx - 1]
+            elif models and 1 <= idx <= len(models):
+                arg = models[idx - 1]
         self.set_cfg("model", arg)
         self.save_cfg()
         self.out(f"模型已切换为：{arg}")
+
+    def fetch_live_models(self) -> None:
+        try:
+            ids, total, dropped = fetch_live_chat_models(self.cfg, self.opener)
+        except ApiError as e:
+            self.err(e.message)
+            return
+        self._live_models = list(ids)
+        if not ids:
+            self.out(f"服务端共返回 {total} 个模型，未找到可用的文本聊天模型。")
+            return
+        self.out(f"已从服务端拉取 {len(ids)} 个聊天模型（原始 {total} 个，已过滤 {dropped} 个嵌入/语音/绘图等非聊天模型）：")
+        for i, m in enumerate(ids[:60], 1):
+            mark = "（当前）" if m == self.cfg.get("model") else ""
+            self.out(f"  [{i}] {m}{mark}")
+        if len(ids) > 60:
+            self.out(f"  … 其余 {len(ids) - 60} 个可直接用 /model <模型名> 切换")
+        self.out("用法：输入 /model <序号> 选择上面列出的模型，或直接 /model <模型名>。")
 
     def cmd_temp(self, arg: str) -> None:
         if not arg:
@@ -3584,12 +4398,23 @@ class App:
             self.out("思考强度：" + src)
             try:
                 meta = self._get_effort_meta(force=True)
+            except ApiError as e:
+                meta = None
+                self.out("无法从服务端获取思考强度档位：" + e.message)
+            if meta is not None and meta.get("supported_levels"):
                 dflt = meta.get("default_level")
                 self.out("服务端支持的档位（/models）：" + effort_usage(meta)
                          + (f"；服务端默认：{dflt}" if dflt else ""))
-            except ApiError as e:
-                self.out("无法从服务端获取思考强度档位：" + e.message)
-            self.out("说明：档位来自服务端 /models 元数据，不本地写死；default 不发送 reasoning_effort，none 关闭思考；仅本次运行有效。")
+                self.out("说明：档位来自服务端 /models 元数据，不本地写死；default 不发送 reasoning_effort，none 关闭思考；仅本次运行有效。")
+            elif meta is not None:
+                dflt = meta.get("default_level")
+                if meta.get("allow_passthrough"):
+                    txt = ("协议固定可选项：default|none（服务端 /models 未列出档位枚举；"
+                           "也可用 /effort <档位名> 直接透传给服务端，由服务端决定是否支持）")
+                else:
+                    txt = "协议固定可选项：default|none（服务端 /models 未提供该模型的具体档位列表）"
+                self.out(txt + (f"；服务端默认：{dflt}" if dflt else ""))
+                self.out("说明：档位以服务端为准，不本地编造；default 不发送 reasoning_effort，none 关闭思考；仅本次运行有效。")
             return
         try:
             meta = self._get_effort_meta()
@@ -3597,7 +4422,7 @@ class App:
             self.err("无法从服务端获取思考强度档位：" + e.message)
             return
         val = parse_effort_input(arg)
-        if val not in (None, "none") and val not in meta["supported_levels"]:
+        if not is_effort_allowed(meta, val):
             self.err(f"服务端不支持该思考强度：{arg}（可选：{effort_usage(meta)}）")
             return
         self.set_cfg("reasoning_effort", val)
@@ -4314,6 +5139,9 @@ TUI_HELP_LINES: List[str] = [
     "",
     "模型与参数",
     "  /model [名称|序号]  切换模型（弹窗中数字键直选）",
+    "  /model fetch  实时向服务端拉取聊天模型列表（支持 OpenAI / Claude / Gemini / Grok / 本地反代等）",
+    "  外模预设：openai（GPT-6/5）/ anthropic（Claude）/ gemini / xai（Grok）/ mistral / groq / together / azure / openrouter",
+    "  GPT-5/6 自动用 max_completion_tokens 并省略 temperature；Claude 用 adaptive thinking + output_config.effort；Gemini 用 thinkingLevel",
     "  /provider [名称]  切换服务商（弹窗中数字键直选）",
     "  /temp /top_p /max [值|off]  采样参数（off = API 默认，仅本次运行有效）",
     "  /effort [default|none|<服务端档位>]  思考强度（向服务端 /models 获取档位；不带参数打开选择弹窗）",
@@ -4339,6 +5167,37 @@ TUI_HELP_LINES: List[str] = [
 TUI_MODEL_NOTES = {
     "deepseek-chat": "通用对话",
     "deepseek-reasoner": "深度思考（显示思维链）",
+    "gpt-6-luna": "极速低价 · 支持思考开关",
+    "gpt-6.1-terra": "均衡推理与速度",
+    "gpt-6.2-sol": "日常主力旗舰",
+    "gpt-6.3-astra": "复杂推理旗舰",
+    "gpt-5.5": "GPT-5 旗舰",
+    "gpt-5.4": "均衡推理与速度",
+    "gpt-5.4-mini": "轻量推理",
+    "o4-mini": "o 系推理模型",
+    "gpt-4o": "多模态通用",
+    "gpt-4o-mini": "轻量快速多模态",
+    "claude-sonnet-4-6": "Claude 均衡主力",
+    "claude-opus-4-7": "Claude 最强推理",
+    "claude-opus-4-6": "Claude 最强推理",
+    "claude-haiku-4-5": "Claude 轻量高速",
+    "gemini-3.8-flash": "Gemini 快速主力",
+    "gemini-3.5-flash-lite": "Gemini 超轻量",
+    "gemini-3.1-pro-preview": "Gemini 预览旗舰",
+    "gemini-4-argon": "复杂推理旗舰",
+    "grok-4.7": "Grok 旗舰推理",
+    "grok-4.20-reasoning": "Grok 快速推理",
+    "grok-4.20-non-reasoning": "Grok 快速推理",
+    "mistral-small-latest": "Mistral 快速小模型",
+    "mistral-large-latest": "Mistral 旗舰大模型",
+    "mistral-large-4-0": "Mistral 旗舰大模型",
+    "magistral-small-latest": "Mistral 推理模型",
+    "magistral-medium-latest": "Mistral 推理模型",
+    "openai/gpt-oss-120b": "超高速开源推理",
+    "openai/gpt-oss-20b": "超高速轻量模型",
+    "llama-3.3-70b-versatile": "Llama 开源通用",
+    "llama-3.1-8b-instant": "超高速轻量模型",
+    "meta-llama/Llama-3.3-70B-Instruct-Turbo": "Llama 开源通用",
 }
 SPIN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
@@ -5406,7 +6265,9 @@ class TuiApp:
                 u["last"] = {}
                 u["last_model"] = model
             self.scroll = 0
-            if res.interrupted:
+            if res.warnings:
+                self.toast_msg(tr_ui("提示：") + "；".join(tr_ui(w) for w in res.warnings), 5.0)
+            elif res.interrupted:
                 self.toast_msg("已中断生成；/retry 可重新生成", 3.0)
         elif res.interrupted:
             self.toast_msg("已中断生成；/retry 可重新生成", 3.0)
@@ -5489,11 +6350,24 @@ class TuiApp:
     def _cmd_model(self, arg: str) -> None:
         name, p = self.current_provider()
         models = [str(x) for x in (p.get("models") or [])]
+        sub = (arg or "").strip().lower()
+        if sub in ("fetch", "pull", "refresh", "live"):
+            self._fetch_models_from_server()
+            return
+        if arg and sub == "presets":
+            self.open_model_picker(use_live=False)
+            return
         if not arg:
             self.open_model_picker()
             return
-        if arg.isdigit() and models and 1 <= int(arg) <= len(models):
-            arg = models[int(arg) - 1]
+        if arg.isdigit():
+            idx = int(arg)
+            live_cache = getattr(self, "_live_models_cache", None) or {}
+            live = live_cache.get(name) or []
+            if 1 <= idx <= len(live):
+                arg = live[idx - 1]
+            elif models and 1 <= idx <= len(models):
+                arg = models[idx - 1]
         self._apply_model(arg)
 
     def _apply_model(self, m: str) -> None:
@@ -5505,11 +6379,46 @@ class TuiApp:
         self.save_cfg()
         self.toast_msg(f"模型：{m}")
 
-    def open_model_picker(self) -> None:
+    def _fetch_models_from_server(self) -> None:
+        name, _ = self.current_provider()
+        try:
+            ids, total, dropped = fetch_live_chat_models(self.cfg, self.opener)
+        except ApiError as e:
+            self.toast_msg(e.message, 5.0)
+            return
+        cache = getattr(self, "_live_models_cache", None)
+        if cache is None:
+            cache = self._live_models_cache = {}
+        cache[name] = list(ids)
+        if not ids:
+            self.toast_msg("服务端返回 0 个可用文本聊天模型")
+            return
+        self.open_model_picker(use_live=True)
+        self.toast_msg(f"已从服务端获取 {len(ids)} 个聊天模型（已过滤 {dropped} 个非聊天模型）")
+
+    def open_model_picker(self, use_live: bool = False) -> None:
         name, p = self.current_provider()
-        models = [str(x) for x in (p.get("models") or [])]
         cur = str(self.cfg.get("model") or "")
         items: List[Dict[str, Any]] = []
+        live_cache = getattr(self, "_live_models_cache", None) or {}
+        live_models = live_cache.get(name)
+        if use_live and live_models is not None:
+            for i, mdl in enumerate(live_models, 1):
+                desc = TUI_MODEL_NOTES.get(mdl, "")
+                if mdl == cur:
+                    desc = ("当前 · " + desc) if desc else "当前"
+                items.append({"num": i if i <= 9 else None, "label": mdl, "desc": desc,
+                              "on_select": (lambda m=mdl: self._apply_model(m))})
+            items.append({"num": None, "label": "刷新服务端列表…", "desc": "从服务端 /models 获取实时模型列表",
+                          "on_select": self._fetch_models_from_server})
+            items.append({"num": None, "label": "返回示例模型列表", "desc": "",
+                          "on_select": (lambda: self.open_model_picker(use_live=False))})
+            sel = live_models.index(cur) if cur in live_models else 0
+            self.modal = {"kind": "picker", "title": f"切换模型 · {name}（服务端 /models）",
+                          "items": items, "sel": sel, "scroll": 0,
+                          "footer": "↑↓ 选择 · 数字键 直接切换 · Enter 确认 · Esc 取消"}
+            return
+        models = [str(x) for x in (p.get("models") or [])]
         for i, mdl in enumerate(models, 1):
             desc = TUI_MODEL_NOTES.get(mdl, "")
             if mdl == cur:
@@ -5518,6 +6427,8 @@ class TuiApp:
                           "on_select": (lambda m=mdl: self._apply_model(m))})
         items.append({"num": None, "label": "自定义模型…", "desc": "输入任意模型名",
                       "on_select": self._open_custom_model_input})
+        items.append({"num": None, "label": "从服务端拉取模型列表…", "desc": "从服务端 /models 获取实时模型列表",
+                      "on_select": self._fetch_models_from_server})
         sel = models.index(cur) if cur in models else 0
         self.modal = {"kind": "picker", "title": f"切换模型 · {name}", "items": items,
                       "sel": sel, "scroll": 0,
@@ -6626,17 +7537,40 @@ class TuiApp:
         sel = 0
         default_level = meta.get("default_level")
         for i, (val, label, desc) in enumerate(entries):
+            if val == "__custom__":
+                items.append({"label": label, "desc": desc,
+                              "on_select": self._open_custom_effort_input})
+                continue
             if val == cur:
                 sel = i
                 desc = "当前 · " + desc
             items.append({"label": label, "desc": desc,
                           "on_select": (lambda v=val, d=default_level: self._set_effort(v, d))})
         dflt_txt = default_level or "未注明"
-        self._open_picker(
-            f"思考强度 · {name} · 档位来自服务端 /models（默认 {dflt_txt}）· 仅本次运行有效",
-            items, "↑↓ 选择 · 数字键 直选 · Enter 确认 · Esc 取消")
+        if meta.get("supported_levels"):
+            title = f"思考强度 · {name} · 档位来自服务端 /models（默认 {dflt_txt}）· 仅本次运行有效"
+        elif meta.get("allow_passthrough"):
+            title = f"思考强度 · {name} · 服务端未枚举档位（可选 default/none 或手动透传）· 仅本次运行有效"
+        else:
+            title = f"思考强度 · {name} · 协议固定档位（默认 / 关）· 仅本次运行有效"
+        self._open_picker(title, items, "↑↓ 选择 · 数字键 直选 · Enter 确认 · Esc 取消")
         if self.modal is not None:
             self.modal["sel"] = sel
+
+    def _open_custom_effort_input(self) -> None:
+        self.modal = {
+            "kind": "input", "title": "手动输入思考强度档位（直接发给服务端校验）",
+            "label": "档位 › ", "buffer": "", "cursor": 0, "masked": False,
+            "footer": "Enter 确认 · Esc 取消",
+            "on_submit": self._custom_effort_submit,
+        }
+
+    def _custom_effort_submit(self, text: str) -> None:
+        val = str(text or "").strip()
+        if not val or val.lower() in EFFORT_DEFAULT_TOKENS:
+            self._cmd_effort("default")
+            return
+        self._cmd_effort(val)
 
     def _edit_system_modal(self) -> None:
         cur = self.cfg.get("system") or ""
@@ -6741,7 +7675,7 @@ class TuiApp:
             self.toast_msg("无法从服务端获取思考强度档位：" + e.message)
             return
         val = parse_effort_input(arg)
-        if val not in (None, "none") and val not in meta["supported_levels"]:
+        if not is_effort_allowed(meta, val):
             self.toast_msg(f"服务端不支持该思考强度：{arg}（可选：{effort_usage(meta)}）")
             return
         self._set_effort(val, meta.get("default_level"))
@@ -7373,7 +8307,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("错误：无法从服务端获取思考强度档位：" + e.message, file=sys.stderr)
             return 2
         val = cfg.get("reasoning_effort")
-        if val not in (None, "none") and val not in meta["supported_levels"]:
+        if not is_effort_allowed(meta, val):
             print(f"错误：无效的思考强度：{args.effort}（服务端可选：{effort_usage(meta)}）", file=sys.stderr)
             return 2
     if args.prompt is not None:
