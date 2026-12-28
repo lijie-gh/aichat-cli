@@ -1,392 +1,182 @@
-# aichat — 纯聊天命令行 AI 终端（opencode 风格全屏界面）
+# aichat — Pure-Chat AI Terminal / 纯聊天 AI 命令行终端
 
-一个**零第三方依赖**（只用 Python 标准库）的命令行聊天终端：可以接入多种 AI API，**不包含任何工具调用**——请求体里永远不会出现 `tools` / `functions` 字段，也不会执行本地命令或联网检索，就是一个纯粹的多轮文字聊天 CLI。**默认并优先适配 DeepSeek 官方 API**，另内置独立的**本地反代 API** 预设 `local`（不是 Ollama；支持 OpenAI 兼容 / Anthropic / Gemini 反代，默认无需 Key、强制直连）。
+**[English](#english) · [中文](#中文)** ｜ Single-file, zero-dependency Python CLI · **No tool calls ever (`tools` / `functions` are never sent)** · DeepSeek official first.
 
-交互式终端仍是纯粹的**命令行界面**（全屏终端 TUI，不是图形界面），风格接近 opencode / 简洁的 Linux 终端菜单：底部常驻**快捷设置条 + 菜单栏**，**用方向键选择、Enter 打开/切换**，不用死记斜杠命令；快捷设置条直接展示最常用的 3 项：思考过程、思考强度、流式输出，`←→` 在当前排选择、`↑↓` 在两排之间切换。模型 / 服务商 / 对话 / 技能 / 存储位置选择弹窗支持数字键直选和 `↑↓` + `Enter`；帮助、配置等以临时弹窗展示，关闭即消失，不会混进对话记录。支持**多对话与独立存储管理**：每个**聊天文件**（`.json`）里可以保存**多段对话**，可同时配置**多个存放位置 / 多个聊天文件**，**默认固定与 `aichat.py` 在同一目录的专用文件 `chats.json`**（启动即自动创建，默认记录集中存在这一个文件里，不混用 `~/.aichat/sessions` 旧目录），用 `/store` 单独管理；持久化只保留连接信息（服务商、Key、模型、超时）、聊天正文和存放位置列表（`storage.json`），系统提示词、思考强度、采样参数、用量、思考过程、当前技能、弹窗/帮助等一律不落盘。支持**自定义技能**：没有任何内置技能，全部由你创建，保存后不会自动启用，只有手动选择后才生效（仅本次运行有效）。
+单文件零依赖纯聊天终端：**永不携带工具调用**，优先适配 DeepSeek 官方 API，支持自定义与本地反代 API，中英双语界面。
 
-```
- aichat · deepseek · deepseek-chat                               2 条消息 · ↑12 ↓28
-──────────────────────────────────────────────────────────────────────────────────
-▌ 你
-  你好，用一句话介绍你自己
+---
 
-▌ AI · deepseek-chat
-  │ 用户想要一句简洁的自我介绍……
-  你好！我是 DeepSeek，由深度求索公司创造的 AI 助手……
+# English
 
-  1.82s · 输入 12 → 输出 28 tokens · 思考 6 · 缓存命中 5
-──────────────────────────────────────────────────────────────────────────────────
- › /model
-↑↓ 选择 · 数字键 直接切换 · Enter 确认 · Esc 取消
- 思考过程:开 │ 思考强度:默认 │ 流式输出:开
- 对话│模型│服务│新建│参数│历史│帮助│退出
-```
+`aichat.py` is a pure command-line chat terminal — an opencode-inspired **TUI, not a GUI**, using only the Python 3.8+ standard library. Requests carry only `model`, `messages` and sampling/thinking parameters — **never `tools` or `functions`**, and nothing runs locally.
 
-## 文件
+![aichat chatting with DeepSeek official API](docs/screenshots/01-chat-en.png)
 
-| 文件 | 说明 |
-| --- | --- |
-| `aichat.py` | 主程序（单文件，Python 3.8+，无需 pip 安装任何包） |
-| `aichat.cmd` | **可选的 Windows 双击启动器**（4 行批处理）：先设 `PYTHONUTF8=1` 防止中文乱码，再执行 `python "%~dp0aichat.py" %*`（`%~dp0` = 本脚本所在目录，`%*` = 原样转交命令行参数）。作用只是让你双击它就能启动、不必先开终端敲 `python aichat.py`；**删掉也不影响**直接用 `python aichat.py` 运行 |
-| `README.md` | 本说明 |
+*Real run on the DeepSeek official API (`deepseek-flash`): reasoning chain, final answer, latency and token usage.*
 
-## 界面与操作（命令行菜单式，方向键 + Enter 即可）
+## Highlights
 
-底部常驻两行：**快捷设置条（上）+ 菜单栏（下）**，全部操作都能用方向键完成：
+- **Keyboard-first, pure terminal menus** — `←→↑↓` + `Enter` everywhere; number keys `1–9` directly select popup items; typing `/` opens a filtered command palette (`Tab` completes). Help and settings open as temporary popups that never enter chat history.
+- **Bottom quick bar = 3 items only** — **Thinking** (show/hide reasoning), **Effort**, **Stream** (adjust with arrow keys). **Temperature and Skills are not in the quick bar** (`/temp`, `/skill`).
+- **Effort levels fetched from server `/models`** — reads `effort.supported_levels` / `default_level` live (DeepSeek currently returns `low` / `high` / `max`), plus protocol-level `default` (omit `reasoning_effort`) and `none` (disable thinking). Never hardcoded.
+- **Custom skills only, never auto-used** — zero built-in skills; create with `/skill new`, enable only manually via `/skill use` (session-only, cleared on `/new` or `/load`).
+- **Multi-chat & multi-file storage (`/store`)** — each `.json` chat file holds many conversations; multiple folders/files can be mounted and switched. Default is one dedicated `chats.json` next to `aichat.py`.
+- **Multi-provider + local reverse proxy** — DeepSeek (default), OpenAI, Anthropic, Gemini, Kimi, Zhipu, Qwen, SiliconFlow, OpenRouter, custom providers (`openai` / `anthropic` / `gemini` protocols), and **local reverse-proxy APIs (non-Ollama)** via `/provider local`.
 
-```
- 思考过程:开 │ 思考强度:默认 │ 流式输出:开
- 对话│模型│服务│新建│参数│历史│帮助│退出
-```
+## Screenshots
 
-- **输入框为空时，方向键是两排二维导航**：
-  - `←→`：在当前这一排里左右选择（快捷设置行 / 底部菜单行分别循环）；
-  - `↑`：从底部菜单进入上方快捷设置行（保持列位置，例如「模型」上方就是「思考强度」；菜单列超过 3 时对应到最右边的「流式输出」）；
-  - `↓`：从快捷设置行回到下方菜单行同一列；已在菜单行时按 `↓` 可翻阅输入历史（有历史时）；
-  - 快捷设置行按 `Esc` 也回到菜单行。
-- **焦点在快捷设置条（只显示 3 项）**：`Enter` 切换开/关或打开选择弹窗；`←→` 换项；`↓` 回菜单：
-  - `思考过程`：开 / 关（是否显示模型返回的思维链，`Enter` 直接切换）；
-  - `思考强度`：`Enter` 打开选择弹窗，档位实时向服务端 `GET /models` 的 `effort.supported_levels / default_level` 获取（如 DeepSeek 官方当前返回 `low / high / max`，默认 `high`；「默认」= 不发送 `reasoning_effort`，「关」= 发送 `none` 关闭思考），数字键或 `↑↓` + `Enter` 选择；
-  - `流式输出`：开 / 关（`Enter` 直接切换）。
-- **焦点在底部菜单**（初始焦点）：`←→` 移动菜单、`Enter` 打开当前项——不输入任何斜杠命令。
-  - `对话`：打开对话列表，切换或新建对话；
-  - `模型` / `服务`：打开选择弹窗；
-  - `新建`：开始新对话（旧对话自动保留，焦点回到「对话」）；
-  - `参数`：用方向键 + `Enter` 调 temperature / top_p / max_tokens / 流式输出 / 思考过程显示 / 系统提示词 / API Key / 思考强度（第 8 项）；
-  - `历史` / `帮助` / `退出`：对应弹窗或退出。
-- **温度、自定义技能不在快捷设置条显示**：温度在底部 `参数` 面板或 `/temp` 中调整；自定义技能全部用 `/skill` 命令（或空输入按 `Tab` 打开命令菜单选 `skill`）管理。
-- 只要开始输入文字，焦点自动回到菜单栏；快捷设置条与菜单栏始终保留在屏幕底部。
-- **输入框为空时按 `Tab`**：直接打开全部命令菜单（自动填入 `/` 并列出所有命令），`↑↓` 选择、`Enter` 执行、`Esc` 取消；继续输入文字还能过滤命令。
-- 输入框敲 `/` 同样弹出斜杠命令面板，不必记完整命令名。
-- `/model`、`/provider`、`/sessions` 打开选择弹窗：**直接按数字键 `1`~`9` 就选中**，也可以 `↑↓` + `Enter`；`Esc` 关闭，弹窗内容退出即消失。
-- `/model` 弹窗末尾有“自定义模型…”，输入任意模型名即可；也支持 `/model 2`、`/model deepseek-reasoner` 直接切。
-- `/help`、`/config`、`/usage`、`/history`、`/system` 都是临时弹窗：不写入对话、不写入会话文件、不进导出。命令结果与提示以底部状态行短暂提示（约 4 秒），不会在屏幕上越堆越多。
-- 生成时后台流式请求、实时刷新画面；`Esc` 中断生成并保留已输出的部分内容，`/retry` 重新生成。
-- 顶栏常驻：当前服务商 / 模型 / 对话标题、消息数、本会话累计 ↑输入 ↓输出 token。
-- 管道 / 重定向等非终端环境自动使用原来的简单行模式；`--plain` 可强制行模式。
-- 全屏界面需要终端支持 ANSI 色彩（Windows Terminal、新版 conhost、macOS Terminal、Linux 终端均可）；不支持的旧控制台会自动退回行模式。已针对旧版 Windows 控制台（conhost）的中文宽字符宽度做了适配，并预留最右一列防止自动换行导致顶栏丢失、左上角残字或整帧上滚（推荐 Windows Terminal，体验最佳）。
+| Effort levels from server `/models` (`/effort`) | Multi-location storage manager (`/store`) |
+| :---: | :---: |
+| ![Effort picker](docs/screenshots/02-effort-picker.png) | ![Store manager](docs/screenshots/03-store-manager.png) |
 
-### 多对话（自动保留，随时切换）
+## Quick start
 
-- **一个聊天文件里可以装多段对话**：全屏界面中每段对话以一条记录保存在聊天文件的 `conversations` 列表里（按对话 `id` 区分，可同名重命名规则与原来一致）；不再是一对话一文件。
-- **默认聊天文件固定在 `aichat.py` 同一目录，启动即自动创建**：默认聊天文件为 `aichat.py` 所在目录下的 **`chats.json`**（当前即 `E:\干净的ai\chats.json`）。
-  - **启动就会创建好这个专门的文件**（若不存在则创建为空的多对话容器；已存在则绝不覆盖），不用等到保存才有文件。
-  - 默认所有聊天记录**集中保存在这一个文件里**（里面按对话分段），**不会默认存进 `~/.aichat/sessions` 文件夹**，也不会为每段对话散落多个文件。
-  - `AICHAT_HOME` **只改变配置目录**（`config.json`、`storage.json`、技能目录），**不改变默认聊天文件位置**；如需用环境变量显式指定默认聊天文件路径，可设 `AICHAT_CHAT_FILE`（不设则始终是 `aichat.py` 同目录的 `chats.json`）。位置索引保存在 `~/.aichat/storage.json`（只记录路径列表，**不含任何聊天内容**）。
-- 每发一条消息，当前对话都会**自动写回它所在的聊天文件**，不用手动 `/save`；新对话写入“当前写入”聊天文件（默认就是 `chats.json`），用首条消息自动命名，重名自动加 `(2)` 区分。
-- 再次启动 `aichat`（全屏界面）会自动恢复最近一段对话；顶栏显示当前对话标题。
-- 切换 / 新建：底部菜单 `对话`（或 `/sessions`、`/load`）列出**所有聊天文件里的所有对话**，`↑↓` 或数字键选择、`Enter` 打开；每项右侧显示消息数、更新时间和所在的聊天文件名；列表底部固定有 `＋ 新建对话` 和 `存储位置与聊天文件…`（直接进入 `/store`）。
-- `新建` / `/new` 只清空当前上下文开始新对话，**旧对话仍留在列表里**；`/save <名称>` 可保存/重命名当前对话（写回它自己所在的聊天文件，不会复制成两份）。
-- `/load` 只恢复消息，不改当前服务商 / 模型 / 系统提示词；用量按回答条数重置。
-- 聊天文件只保存聊天正文（每条消息仅 `role / content / ts`）和每段对话的基础元数据（`id / name / created / updated`），不保存用量、系统提示词、服务商 / 模型、思考过程、当前技能、帮助或弹窗内容。
-
-### 聊天记录存放文件与位置（独立功能 `/store`）
-
-`/store` 把“聊天记录放在哪个文件 / 哪个目录”单独做成了一个独立功能，支持**自定义存放位置、多个存放位置、多个聊天文件**，并且**每个聊天文件内部包含多段对话**。
-
-**路径规则（`add` / `use` / `set` / `merge` 都通用）**
-
-- 路径以 **`.json` 结尾** → 直接作为**聊天文件**路径（例如 `D:\聊天\我的记录.json`）；
-- 路径**不以 `.json` 结尾** → 视为**目录**，自动使用该目录下的 **`chats.json`** 作为聊天文件（例如 `D:\聊天` → `D:\聊天\chats.json`）；
-- 支持用英文分号 **`;`** 或中文分号 **`；`** 一次写多个位置；
-- 支持绝对路径和相对路径；相对路径按 **`aichat.py` 所在目录**解析（与默认位置规则一致），引号可带可不带。
-
-**交互菜单（全屏界面输入 `/store` 或直接回车，方向键 + Enter / 数字键操作）**
-
-- 不带参数的 `/store` 打开「聊天存储管理」弹窗：
-  - 上半部分列出当前配置的每个聊天文件（完整路径、是否“当前写入”、已有多少段对话）；`Enter` 或数字键 `1`~`9` 进入该文件子菜单：
-    - `设为当前写入文件`：之后新建的对话保存到这个聊天文件；
-    - `查看这里的对话`：只列出这个聊天文件里的对话并切换载入；
-    - `把其它位置与旧对话合并到此文件`：去重合并、不删除源文件；
-    - `从列表移除（不删除文件）`：只从配置列表移除，磁盘文件原样保留；
-    - `返回存储管理`。
-  - 下半部分是常用操作（`↑↓` + `Enter` 或输入提示框内容即可）：
-    - `＋ 添加聊天文件位置…`：弹输入框（可用 `;` 分隔多个路径）添加目录或 `.json` 文件；
-    - `设为当前写入文件…`：在现有位置列表中挑选写入目标；
-    - `设置全部位置（替换列表）…`：一次性替换整个位置列表；
-    - `从列表移除位置…`：选择从列表移除哪个位置（不删文件）；
-    - `合并全部位置与旧对话到此文件…`：把全部已配置位置和旧版会话目录合并到当前写入文件；
-    - `旧版会话目录兼容显示：开/关`：切换是否显示旧目录 `~/.aichat/sessions/*.json` 里的单文件对话（**默认关**，避免误以为聊天记录存在该目录）；
-    - `恢复默认位置（与 aichat.py 同目录）`：把列表重置为默认的 `chats.json`；
-    - `查看详细用法`：临时帮助弹窗（关闭即消失，绝不写入聊天记录）。
-- 底部菜单 `对话` 列表最下方的 `存储位置与聊天文件…` 也能直接进入这个菜单。全程纯终端弹窗，无现代 UI。
-
-**命令（全屏和行模式都可用；别名 `/storage`）**
-
-| 命令 | 作用 |
-| --- | --- |
-| `/store` | 全屏：打开存储管理菜单；行模式：打印位置列表、每文件对话数和当前写入位置 |
-| `/store add <路径[;路径2]>` | 添加位置到列表（支持多个 `;` / `；` 分隔；已存在的自动去重；目录不可写会明确报错不添加） |
-| `/store set <路径1;路径2;...>` | 用给定位置**替换**整个列表（若原当前写入仍在列表中则保留它，否则取第 1 个；不删除磁盘文件） |
-| `/store use <序号\|路径>` | 切换**当前写入**聊天文件（序号见 `/store` 列表；填列表外的路径会自动加入并切换） |
-| `/store rm <序号\|路径>` | 从列表移除一个位置（别名 `del`；**至少保留 1 个位置**，绝不删除磁盘文件） |
-| `/store default` | 恢复默认聊天文件（与 `aichat.py` 同目录的 `chats.json`）并立即确保该文件已创建就绪 |
-| `/store merge [目标路径]` | 把当前所有位置里的对话 + 旧版会话目录里的对话合并进目标聊天文件（默认目标 = 当前写入文件）；自动跳过完全重复项，**不删除任何源文件**（不受 `legacy` 显示开关影响，总会包含旧目录） |
-| `/store open <序号\|路径>` | 只查看/打开某一个聊天文件里的对话列表 |
-| `/store legacy [on\|off]` | 开启/关闭/切换旧版会话目录（`~/.aichat/sessions`）的兼容显示（**默认关**） |
-| `/store help`（或 `info`） | 查看完整规则说明（临时展示，不落盘到对话） |
-
-**写入与多文件互不干扰的规则**
-
-- 新对话 → 写入**当前写入聊天文件**（`storage.json` 里的 `active`）；
-- 已存在对话 → 无论在哪个文件，继续聊、`/undo`、`/del`、`/save` 都**写回它自己所在的那个聊天文件**，不会因为改了当前写入位置而把旧对话复制到别的文件里；
-- 行模式（`--plain` 或管道）不自动保存，用 `/save [名称]` 显式保存到同一套聊天文件里，与全屏界面互通 `/load`。
-
-**旧数据兼容与文件格式**
-
-- 旧版 `~/.aichat/sessions/*.json`（一段对话一个 JSON 文件）**默认不读取、不写入，也不混进对话列表**（`include_legacy` 默认 `false`），这样默认对话列表和当前对话都只来自专门的聊天文件，不会误以为聊天记录存在 `sessions` 文件夹里。旧文件原封不动保留在磁盘上；需要查看时用 `/store legacy on` 临时开启，编辑它们时仍保持原单文件格式写回；想彻底集中到一个文件时用 `/store merge` 合并进 `chats.json`（源文件保留，确认无误后可自行删除旧文件）。
-- 列表自动去重：如果多个聊天文件之间、或聊天文件与旧版会话目录之间存在**标题和消息正文完全相同**的对话，`对话列表` / `/sessions` 只显示一份（优先显示已配置聊天文件里的那份），不会刷屏；磁盘上的源文件一律保留不动。
-- 多对话聊天文件格式（UTF-8 JSON）：
-
-  ```json
-  {
-    "version": 3,
-    "kind": "aichat-chat-file",
-    "conversations": [
-      {
-        "id": "第一段对话",
-        "name": "第一段对话",
-        "created": "2026-12-28 10:00:00",
-        "updated": "2026-12-28 10:05:00",
-        "messages": [
-          {"role": "user", "content": "你好", "ts": "2026-12-28 10:00:00"},
-          {"role": "assistant", "content": "你好！有什么可以帮你？", "ts": "2026-12-28 10:00:02"}
-        ]
-      }
-    ]
-  }
-  ```
-
-- 位置列表单独保存在 `storage.json`（格式 `{"version": 1, "files": [...], "active": "...", "include_legacy": false}`；只记路径索引、不存聊天正文），不混进只存连接身份的 `config.json`；重启后自动生效。
-- 安全保护：如果目标聊天文件 JSON 损坏或结构非法，程序**拒绝覆盖原文件**并在状态栏/错误输出中提示，防止用户数据被覆盖丢失；移除位置、替换列表、合并、恢复默认都不会删除磁盘上已有的聊天文件。
-
-## 快速开始（DeepSeek 官方）
-
-```powershell
-cd "E:\干净的ai"
+```bash
+# Full-screen TUI (recommended)
 python aichat.py
+
+# One-shot query (also: python aichat.py - < prompt.txt)
+python aichat.py "Explain MoE in one sentence" --quiet
+
+# Session-only overrides (never saved to config.json)
+python aichat.py --provider deepseek --model deepseek-chat --lang en
+python aichat.py --plain   # plain line-by-line mode (auto-used when piped)
 ```
 
-也可以直接双击 `aichat.cmd` 或在该目录执行 `.\aichat.cmd`。
+- **What is `aichat.cmd`?** A 3-line Windows wrapper that simply runs `set PYTHONUTF8=1` then `python "%~dp0aichat.py" %*` (so UTF-8 Chinese works cleanly and arguments pass straight through). Run `python aichat.py` directly on any OS.
+- **Set API key** (DeepSeek default `https://api.deepseek.com`): `/apikey sk-...` inside the app, or env `DEEPSEEK_API_KEY`, or `python aichat.py --api-key sk-...` (not saved). Other presets use `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, etc.
 
-首次进入后配置 API Key（到 <https://platform.deepseek.com/api_keys> 申请）：
+## Common commands
 
-```
- › /apikey sk-你的key
-```
+Type `/` in the TUI to browse with `↑↓` + `Enter`; in popups press `1–9` to pick directly, `Esc` to cancel.
 
-也可以用环境变量（不想把 Key 写进配置文件时）：
-
-```powershell
-# 仅当前 PowerShell 窗口有效
-$env:DEEPSEEK_API_KEY = "sk-你的key"
-# 永久写入用户环境变量（重新打开终端后生效）
-setx DEEPSEEK_API_KEY "sk-你的key"
-```
-
-然后直接输入文字聊天即可。切换模型：
-
-```
- › /model              # 打开选择弹窗，按 1 / 2 直接切换（或 ↑↓ 后 Enter）
- › /model 2            # 直接按序号切换：1=deepseek-chat，2=deepseek-reasoner
- › /model deepseek-reasoner
-```
-
-`deepseek-chat` 是通用对话（默认），`deepseek-reasoner` 是深度思考模型（思维链会以暗色“│ …”显示）。
-
-### DeepSeek 官方适配细节
-
-- 默认服务商 `deepseek`，`base_url = https://api.deepseek.com`（官方接口），协议走 OpenAI 兼容。
-- 流式输出，请求自动带 `stream_options: {"include_usage": true}` 以拿到精确 token 用量；若某服务商不支持该参数会**自动去掉并重试**。
-- `deepseek-reasoner` / 思考模式返回的 `reasoning_content` 会实时显示在 `思考 ›` 下（`/think off` 可隐藏），且**不会**被当作历史消息再发回 API（符合 DeepSeek 多轮对话要求）。
-- `deepseek-reasoner` 不发送 `temperature` / `top_p` 参数；DeepSeek 官方说明开启思考时 `temperature` 不生效。
-- 请求体同样不会出现 `tools` / `functions`，仍是纯聊天。
-- 思考强度使用 DeepSeek 官方 `reasoning_effort` 参数，但**可选档位不本地写死**：程序向官方 `GET https://api.deepseek.com/models` 读取当前模型的 `effort.supported_levels` 与 `effort.default_level`（官方目前返回 `["low","high","max"]`、默认 `high`），再用这些档位生成选择弹窗与校验。旧模型名 `deepseek-chat` / `deepseek-reasoner` 在 `/models` 中没有独立条目时，会按官方对应关系定位到 `deepseek-flash` 的元数据。协议固定语义只有两个：「默认」= 不发送 `reasoning_effort`（用服务端默认），「关」= 发送 `reasoning_effort: "none"` 关闭思考；中文 `关/低/高/最大` 仅作为输入别名映射到 `none/low/high/max` 后再按服务端档位校验。
-- 自动解析并展示 `prompt_cache_hit_tokens`（缓存命中）、`reasoning_tokens`（思考 token）。
-- 常见错误给出中文提示：401 Key 无效、402 余额不足（提示到 platform.deepseek.com 充值）、429 限流、5xx 自动重试；429/5xx/网络错误最多自动重试 3 次。
-
-### 思考强度（reasoning_effort，档位来自服务端，仅本次运行有效）
-
-- **档位不本地自定义**：每次进入新的服务商 / 模型 / Key 组合时，程序向该服务商的 `GET {base_url}/models` 请求模型元数据，读取当前模型的 `effort.supported_levels`（可选档位）和 `effort.default_level`（服务端默认档位）；结果按「服务商 + base_url + 模型 + Key」缓存 300 秒。请求 `/models` 不消耗对话 token，但会计入服务端的普通 HTTP 请求。
-- 全屏界面：快捷设置条选「思考强度」按 `Enter`，弹窗标题显示「档位来自服务端 /models（默认 X）」，条目为 `默认`、`关`、以及服务端下发的每个档位（如低/高/最大）；数字键直选或 `↑↓` + `Enter`；`参数` 面板第 8 项也能打开。`←→` 只负责选快捷项，不再用 `↑↓` 循环本地固定档位。
-- 行模式 / 命令：`/effort`（显示当前值并重新读取服务端档位）、`/effort default`、`/effort none`、`/effort <服务端档位>`（如 `low` / `high` / `max`；也接受中文别名 `关/低/高/最大`）。服务端未下发的档位会被拒绝并列出服务端可选值。
-- 一次性：`--effort <服务端档位|default|none>`（或 `--reasoning-effort ...`）；带 `--effort` 时会先向服务端 `/models` 取档位并校验，取不到或档位不在服务端列表中会报错退出（退出码 2），不会退回本地猜测。
-- 服务端未提供 `effort` 元数据（例如未实现 `/models` 元数据的 OpenAI 兼容服务、普通模型 `mock-plain`）时：选择弹窗不打开并提示「服务端 /models 未提供模型 xxx 的思考强度档位」，不会显示任何本地固定档位；Anthropic / Gemini 协议本身不支持该字段，也会给出明确提示。`/models` 接口返回 404/401/网络错误时同样提示真实错误。
-- 当前值只在本次运行有效，不写入配置文件、不写入会话；`/new` 或切换对话不会清掉它。切换模型后若原档位不在新模型的服务端档位里，可在快捷条重新选择或用 `/effort` 重新校验。
-- 仅 OpenAI 兼容协议（DeepSeek 官方及自定义兼容服务）发送 `reasoning_effort`；若某兼容服务返回 400 且提示不支持 `reasoning_effort`，程序仍会**自动去掉该字段重试一次**，不会因服务端不支持而失败。
-
-### 自定义技能（全部自定义、手动启用）
-
-- **没有任何内置技能**；技能全部由用户自己创建，保存在 `~/.aichat/skills/<id>.json`（字段：`version / id / name / instruction / created / updated`）。
-- **绝不自动使用**：新建、编辑技能都不会自动启用；只有你明确点选 / `/skill use` / `--skill` 才启用。新建一条对话（`/new`）、切换到其它对话、重启程序都会自动停用当前技能；当前启用的技能也不会写入会话或配置文件。
-- 启用后仅把该技能指令追加到系统提示词末尾（`【手动启用的自定义技能：<名称>】` + 指令），不改写你原来的系统提示词；不启用时请求完全不变。
-- 全屏界面（**不占用快捷设置条**，全部通过 `/skill` 命令或空输入按 `Tab` 打开命令菜单进入）：
-  - `/skill` 打开技能列表；列表固定包含：各技能（按名称排序）、`不使用技能`、`＋ 新建技能…`（两段输入：名称 → 指令）、`编辑技能…`、`删除技能…`（删除前二次确认）；数字键直选、`↑↓` + `Enter` 同样可用；
-  - 新建完成后只保存并提示「未自动启用」，列表会重新打开；编辑当前启用的技能会同步新指令；删除当前启用的技能会自动回到未启用；
-  - 顶栏会显示 `技能:<名称>`（仅在手动启用后出现；快捷设置条不显示技能，未启用时也没有「技能:未用」占位）。
-- 命令：`/skill`（列出/管理）、`/skill use <名称|序号>`、`/skill off`、`/skill new <名称> <指令>`、`/skill edit <名称> <新指令>`、`/skill del <名称|序号>`；全屏 `/skill` 打开列表，行模式打印列表。
-- 一次性 / 启动即用：`--skill <名称|序号>` 只对本次运行生效，不会留到下一次；找不到会报错退出（退出码 2）。
-- 技能与工具调用无关：它只是手动附加的一段自定义指令文本，不会让模型获得执行工具、访问文件或联网的能力。
-
-## 支持的服务商（用 `/provider` 查看与切换）
-
-| 名称 | 协议 | 默认 base_url | Key 环境变量 |
-| --- | --- | --- | --- |
-| `deepseek`（默认） | openai | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
-| `local`（本地反代 API，非 Ollama） | openai（可改 anthropic/gemini） | `http://127.0.0.1:8080/v1`（用 `/provider local` 或 `/provider url` 改成你的地址） | `LOCAL_API_KEY`（可选） |
-| `openai` | openai | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
-| `anthropic` | anthropic | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` |
-| `gemini` | gemini | `https://generativelanguage.googleapis.com/v1beta` | `GEMINI_API_KEY` |
-| `moonshot`（Kimi） | openai | `https://api.moonshot.cn/v1` | `MOONSHOT_API_KEY` |
-| `zhipu`（智谱 GLM） | openai | `https://open.bigmodel.cn/api/paas/v4` | `ZHIPU_API_KEY` |
-| `qwen`（通义千问兼容模式） | openai | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` |
-| `siliconflow`（硅基流动） | openai | `https://api.siliconflow.cn/v1` | `SILICONFLOW_API_KEY` |
-| `openrouter` | openai | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
-| `ollama`（本地模型，无需 Key） | openai | `http://127.0.0.1:11434/v1` | — |
-
-说明：除 DeepSeek 外，内置的模型名仅为示例，随时 `/model <任意模型名>` 改成你账号下可用的模型。
-
-接入任何其它服务（任意 OpenAI 兼容中转、自建网关等）：
-
-```
- › /provider add myapi https://example.com/v1 openai my-model
- › /apikey sk-xxx
-```
-
-三种协议可选：`openai`（OpenAI 兼容，最常见）、`anthropic`（Claude Messages）、`gemini`（Google generateContent）。`/provider del myapi` 删除自定义服务商。`/provider` 不带参数会打开服务商选择弹窗，数字键直选。
-
-### 接入本地反代 API（不是 Ollama）
-
-本地反代（自己跑在 `127.0.0.1` / `localhost` / 局域网机器上的 OpenAI、Anthropic 或 Gemini 兼容转发服务）有独立的内置服务商 `local`，和 `ollama` 完全分开，不需要安装或假装成 Ollama：
-
-```
- › /provider local http://127.0.0.1:8080/v1 deepseek-chat
- › /model deepseek-chat          # 或任意该反代支持的模型名；可在命令里直接跟模型名
- › /provider url http://127.0.0.1:8081/v1   # 之后改端口/地址
-```
-
-- 命令格式：`/provider local <base_url> [openai|anthropic|gemini] [模型]`；`base_url` 可以省略 `http://`（如 `127.0.0.1:8080/v1` 会自动补成 `http://127.0.0.1:8080/v1`）。
-- 也支持 `/provider add <名称> <本地地址> [协议] [模型]`：只要地址是 `localhost` / `127.0.0.1` / `::1` / 私有内网 IP / `host.docker.internal` / `*.local`，程序会自动识别为「本地反代」，标签显示「本地反代」，默认无需 Key；公网地址仍按普通自定义服务商处理。
-- **默认无需 Key**：本地反代不设 `/apikey` 也能直接聊天（请求不发送 `Authorization` 头）。如果本地反代要求鉴权，仍可用 `/apikey <你的Key>`，之后会按 OpenAI 兼容 Bearer / Anthropic `x-api-key` / Gemini `x-goog-api-key` 正常发送；`/config` 会显示打码后的 Key。
-- **强制直连**：所有本地/内网地址（包括本地反代和 Ollama）都会绕过系统代理与 `--proxy` 直接连接，不会被 `HTTP_PROXY`/失效代理影响；其它公网服务仍按原代理逻辑。
-- 连接失败时会明确提示「无法连接本地反代 API：…（请确认本地反代已启动、地址和端口正确；可用 /provider url <地址> 修改当前服务商地址）」，而不是笼统的网络错误。
-- 全屏界面里，底部菜单 `服务` 选择弹窗同样列出内置 `local`（显示「本地反代 API（非 Ollama）· 无需 Key」），并有「配置本地反代 API…」入口，选中后会预填 `/provider local http://127.0.0.1:8080/v1 `，改好端口按 Enter 即可。
-- 思考强度档位仍按之前的规则向当前服务的 `GET /models` 获取：如果本地反代转发了带 `effort` 元数据的 `/models`（例如转发 DeepSeek 官方），档位选择弹窗正常显示服务端档位；如果本地反代没有提供 `effort` 元数据，会明确提示「服务端 /models 未提供模型 xxx 的思考强度档位」，不会退回本地猜测档位。
-- 本地反代同样支持 Anthropic / Gemini 反代：`/provider local http://127.0.0.1:8080/v1 anthropic claude-sonnet-4-5` 或把协议换成 `gemini`。
-
-## 命令一览（交互中输入 `/` 有命令面板，`/help` 有临时帮助弹窗）
-
-**对话**
-
-| 命令 | 作用 |
+| Command | Description |
 | --- | --- |
-| `/new`、`/clear` | 新建对话：清空当前上下文与用量统计，**旧对话自动保留**在对话列表（保留内存中的系统提示词和设置） |
-| `/retry` | 重新生成上一条回答（失败/中断后也可用） |
-| `/undo [n]` | 撤回最近 n 轮对话（默认 1 轮；同步更新当前对话文件） |
-| `/del <序号>` | 删除历史中的第 N 条消息（序号同 `/history`；同步更新当前对话文件） |
-| `/history [序号]` | 弹窗查看历史消息列表；带序号显示完整内容（含思考过程） |
-| `/system [文本\|-c]` | 查看 / 设置 / 清除系统提示词（**仅本次运行有效，不写入配置**；不带参数为临时查看弹窗） |
+| `/new` (`/clear`) · `/save [name]` | New chat context (old chats kept) · save current chat |
+| `/load` · `/sessions` | Load saved chat · list conversations across all chat files |
+| `/model [name\|index]` | List models (live from `/models` when supported) or switch model |
+| `/provider` · `/provider <name>` | List / switch providers |
+| `/provider local <url> [proto] [model]` | Quick-configure local reverse-proxy API (non-Ollama, `proto`: `openai` default / `anthropic` / `gemini`) |
+| `/provider add <name> <url> [proto] [model]` | Add a custom API provider |
+| `/effort [default\|none\|<level>]` | Pick or set reasoning effort (levels fetched live from server `/models`) |
+| `/think [on\|off]` · `/stream [on\|off]` | Toggle reasoning display · streaming output |
+| `/temp [val\|off]` · `/top_p` · `/max` | Sampling parameters (session only; not on quick bar) |
+| `/skill` · `/skill use <name\|idx>` · `/skill off` | Manage custom skills · manually enable · disable |
+| `/skill new <name> <instruction>` | Create a custom skill (never auto-enabled) |
+| `/system [text\|-c]` | Show / set / clear system prompt (session only) |
+| `/lang [zh\|en]` · `/export [path]` · `/usage` | Switch language · export Markdown · token usage |
+| `/retry` · `/undo [n]` · `/history` · `/exit` | Regenerate reply · undo n turns · history · quit |
 
-**会话与存储管理（多对话 · 多位置）**
+## Chat storage (`/store`)
 
-| 命令 | 作用 |
+Default chat file: **`chats.json` in the same folder as `aichat.py`** (auto-created on startup; full-screen TUI auto-saves there, `--plain` mode saves on `/save`). Each file stores many conversations, and you can mount several locations:
+
+| Subcommand | Effect |
 | --- | --- |
-| `/save [名称]` | 保存当前对话到它所在的聊天文件（未保存过的新对话写入当前写入聊天文件）；带名称时保存/重命名，重名不会覆盖其它对话 |
-| `/load [名称\|序号]` | 切换到指定对话（跨所有聊天文件查找，**只恢复消息**，不改变当前服务商 / 模型 / 系统提示词）；不带参数打开对话列表 |
-| `/sessions` | 打开对话列表弹窗：跨所有聊天文件，数字键 / 方向键 + Enter 切换，底部可 `＋ 新建对话` 或进入 `存储位置与聊天文件…` |
-| `/store [子命令]` | 聊天记录存放位置独立管理（多位置 / 多聊天文件 / 每文件多段对话），详见上文 `/store` 专节 |
-| `/export [路径.md]` | 导出当前对话为 Markdown（含可折叠的思考过程） |
+| `/store` or `/store open` | Interactive storage manager (arrow keys / numbers) |
+| `/store add <p1;p2>` | Add folder(s) (`<folder>/chats.json`) or `.json` file(s); separate with `;` |
+| `/store use <index\|path>` | Set which chat file new conversations are written to |
+| `/store set <p1;p2>` · `/store rm <i\|path>` | Replace location list · remove from list (**never deletes files on disk**) |
+| `/store merge [target]` · `/store default` | Merge chats from all locations into one file (dedup, sources kept) · reset to default |
 
-**模型与参数**
+Env overrides: `AICHAT_CHAT_FILE` (default chat file), `AICHAT_HOME` (config directory).
 
-| 命令 | 作用 |
-| --- | --- |
-| `/model [名称\|序号]` | 不带参数打开模型选择弹窗（数字键直选 / 自定义模型）；也可带序号或任意模型名 |
-| `/temp [值\|off]` | temperature（不在快捷设置条显示，用 `参数` 面板或本命令；`off` 表示不发送、用 API 默认值；仅本次运行有效） |
-| `/top_p [值\|off]` | top_p（仅本次运行有效） |
-| `/max [值\|off]` | max_tokens（单次回答最大输出 token，仅本次运行有效） |
-| `/stream [on\|off]` | 流式 / 非流式输出（仅本次运行有效） |
-| `/think [on\|off]` | 是否显示思考过程（如 `deepseek-reasoner` 的思维链；仅本次运行有效） |
-| `/effort [default\|none\|<服务端档位>]` | 思考强度：打开服务端档位选择弹窗（或行模式显示服务端下发的档位）；带参数时先向服务端 `/models` 校验；仅本次运行有效，OpenAI 兼容协议发送 `reasoning_effort` |
-| `/skill [list\|use\|off\|new\|edit\|del]` | 管理自定义技能（全部自定义、手动启用、绝不自动使用；不带参数打开列表/打印列表） |
-| `/usage` | 弹窗查看当前会话 token 用量统计（仅内存统计，不落盘） |
-| `/config` | 弹窗查看当前配置、路径、Key 状态（Key 只显示打码后的形式） |
+## Local reverse-proxy example (non-Ollama)
 
-**服务商与密钥**
+For local new-api / one-api / vLLM / LiteLLM or other OpenAI-compatible relays:
 
-| 命令 | 作用 |
-| --- | --- |
-| `/provider` | 打开服务商选择弹窗（数字键直选；当前项标“当前”，显示 Key 状态） |
-| `/provider <名称>` | 切换服务商（模型不在列表里时会自动切到该服务商默认模型） |
-| `/provider add <名称> <base_url> [openai\|anthropic\|gemini] [模型]` | 添加自定义服务商并切换过去（未带模型时会接着弹出模型输入框）；本地/内网地址自动识别为本地反代（默认无需 Key、直连） |
-| `/provider local <base_url> [openai\|anthropic\|gemini] [模型]` | 配置并切换到本地反代 API（非 Ollama；无需 Key、直连；地址可省略 `http://`） |
-| `/provider url <base_url>` | 修改当前服务商的 base_url（本地反代换端口/地址用这个；本地地址自动切成无需 Key） |
-| `/provider del <名称>` | 删除自定义服务商 |
-| `/apikey [key\|-c]` | 不带参数打开遮罩输入弹窗；也可直接给 key 或 `-c` 清除（本地反代可不设，反代要求鉴权时仍可设） |
-
-**其它**：`/help` 帮助弹窗，`/exit` 退出。
-
-**键盘操作**
-
-- `Enter` 发送；输入框为空时 `Enter` 打开底部菜单当前项（或命令菜单当前项）。
-- `Tab` 补全当前命令面板选中项；输入框为空时按 `Tab` 打开全部命令菜单。
-- `←→` 输入框为空时在当前这一排内左右选择（快捷设置行 / 底部菜单行分别循环）；有文字时移动输入光标。
-- `↑↓` 输入框为空时在「快捷设置条 ↔ 底部菜单」两排之间切换：菜单行 `↑` 进入快捷设置行（保持列位置），快捷设置行 `↓` 回到菜单行；已在菜单行按 `↓` 可翻输入历史（有历史时）；输入框非空时 `↑↓` 翻输入历史/选择命令面板。
-- 快捷设置条焦点下：`Enter` 切换开关（思考过程 / 流式输出）或打开选择弹窗（思考强度），`↓` / `Esc` 返回底部菜单。
-- `Home` / `End` 移动输入光标；`PgUp` / `PgDn` 翻看对话记录。
-- 弹窗中直接按数字键 `1`~`9` 立即选中对应项，也可用方向键 + `Enter`。
-- `Esc`：关闭弹窗 / 中断生成（保留已生成内容）/ 清空输入。
-- `Ctrl+C`：生成中则中断；有输入则清空；输入为空则退出。`Ctrl+D`：有输入时删除光标处字符，输入为空时退出。
-- 一行末尾加 `\` 回车可继续输入下一行（发送多行消息，例如粘贴代码）。
-- 每条回答下方灰字是本轮信息：`耗时 · 输入/输出 tokens · 思考 tokens · 缓存命中`。
-
-## 一次性提问与命令行参数
-
-```powershell
-python aichat.py "用一句话解释什么是 MoE"
-Get-Content question.txt -Raw | python aichat.py -        # 从标准输入读问题
-python aichat.py --model deepseek-reasoner --hide-reasoning "9.11 和 9.9 哪个大"
-python aichat.py --provider localmock --model mock-chat --api-key sk-xxx --quiet "你好"
+```text
+/provider local http://127.0.0.1:8080/v1 openai my-model
+/apikey <key-if-needed>
+/model
 ```
 
-| 参数 | 说明 |
+Localhost / LAN addresses connect directly by default (no system proxy) and need no key unless set. For remote APIs behind a proxy use `--proxy http://127.0.0.1:port`.
+
+## Language & data persistence
+
+- **Language**: default follows OS language. `/lang en` or `/lang zh` switches immediately and saves `"lang"` in `storage.json`; `--lang` or `AICHAT_LANG` applies only to the current run.
+- **What is saved:**
+
+| File | Location | Contents |
+| --- | --- | --- |
+| Chat file(s) | `chats.json` next to `aichat.py` by default | Conversations only: title/timestamps + message `role` / `content` / `ts` (no reasoning chains, usage or skills) |
+| `config.json` | `~/.aichat/` | Connection identity only: providers (base_url, API keys), current provider/model, timeout, version |
+| `storage.json` | `~/.aichat/` | Chat file locations, active write target, legacy toggle, UI language |
+
+- **Never written to config or chat files**: `/help` and menu views, system prompts, temperature / top_p / max_tokens, reasoning effort, active skill, token usage.
+
+MIT License ([LICENSE](LICENSE)) · Repository: <https://github.com/lijie-gh/aichat-cli>
+
+---
+
+# 中文
+
+`aichat.py` 是一个纯命令行聊天终端，界面像 opencode 风格的 **TUI（不是图形界面）**，只用 Python 3.8+ 标准库。请求体只有模型、消息和采样/思考参数，**永远不发送 `tools` / `functions`**，不执行任何本地命令。
+
+![中文界面真实调用 DeepSeek 实测](docs/screenshots/04-chat-zh.png)
+
+*中文界面真实调用 DeepSeek 官方 API 实测（思考强度与存储弹窗的实测截图见上方 English 部分）。*
+
+## 核心特点
+
+- **纯终端键盘操作**：`←→↑↓` + `Enter` 选择菜单；弹窗里数字键 `1–9` 直接选中；输入 `/` 弹出过滤命令面板，`Tab` 补全。帮助、设置都是临时弹窗，关闭即消失，**绝不写进聊天记录**。
+- **底部快捷条只有 3 项**：**思考过程**（显示/隐藏）、**思考强度**、**流式输出**，方向键直接调整。**温度和技能不放进快捷条**，走 `/temp` 和 `/skill`。
+- **思考强度实时向服务端索要**：`/effort` 读取服务端 `/models` 的 `effort.supported_levels` / `default_level`（DeepSeek 当前为 `low` / `high` / `max`），不本地编造档位；另有 `default`（不发该参数，跟随服务端默认）和 `none`（关闭思考）。
+- **技能全自定义、绝不自动使用**：无内置技能，全部用 `/skill new` 创建；保存后也不会自动生效，只能手动 `/skill use` 启用，**仅本次运行有效**，`/new` 或切换对话即失效。
+- **多对话 + 多位置多聊天文件**：一个 `.json` 文件存多段对话，也能同时配置多个位置用 `/store` 管理；默认集中放在 `aichat.py` 同目录的 `chats.json`。
+- **多服务商 + 本地反代**：内置 DeepSeek（默认优先）、OpenAI、Claude、Gemini、Kimi、智谱、通义、硅基流动、OpenRouter、Ollama、自定义服务商（`openai` / `anthropic` / `gemini` 协议），以及专门的**本地反代 API（非 Ollama）** `/provider local`。
+- **中英双语**：`/lang zh` 或 `/lang en` 随时切换。
+
+## 快速开始与 `.cmd` 说明
+
+```bash
+python aichat.py                                  # 进入全屏 TUI
+python aichat.py "用一句话解释 MoE" --quiet        # 一次性提问后退出
+python aichat.py --model deepseek-chat --lang zh   # 临时指定参数（不写配置）
+python aichat.py --plain                          # 逐行简单模式（管道输入时自动启用）
+```
+
+- **`aichat.cmd` 是干什么的？** 它只是一个 3 行的 Windows 启动小脚本：先 `set PYTHONUTF8=1`（保证中文编码正常），再执行 `python "%~dp0aichat.py" %*` 把参数原样传给 `aichat.py`。不想用脚本直接运行 `python aichat.py` 效果完全一样。
+- **设置 Key**（默认 DeepSeek 官方）：程序内 `/apikey sk-...`（存入 `config.json`），或环境变量 `DEEPSEEK_API_KEY`（其他服务商用各自的 `OPENAI_API_KEY` 等），或启动参数 `--api-key`（仅本次有效）。
+
+## 常用命令
+
+输入 `/` 弹出命令列表用 `↑↓` 选择、`Enter` 打开；弹窗内可按数字 `1–9` 直选，`Esc` 关闭。
+
+| 命令 | 说明 |
 | --- | --- |
-| `prompt` | 一次性提问后退出；传 `-` 从标准输入读取 |
-| `--provider`、`--model`、`--api-key`、`--base-url`、`--system` | 临时覆盖本次运行（**不写入配置文件**） |
-| `--temperature`、`--top-p`、`--max-tokens` | 临时覆盖采样参数 |
-| `--no-stream`、`--hide-reasoning`、`--show-reasoning` | 关闭流式 / 隐藏 / 显示思考过程 |
-| `--effort`（别名 `--reasoning-effort`） | 思考强度 `default\|none\|<服务端档位>`（先向服务端 `/models` 获取并校验档位，取不到/不匹配则退出码 2；仅本次运行有效） |
-| `--skill <名称\|序号>` | 手动启用一个自定义技能（仅本次运行有效，不会自动选择技能） |
-| `--proxy URL` | 指定 HTTP/HTTPS 代理（如 `http://127.0.0.1:7890`） |
-| `--timeout 秒`、`--quiet`、`--no-color`、`--version` | 超时 / 静默 / 无色 / 版本 |
-| `--plain` | 不使用全屏界面，强制简单行模式（管道/重定向环境本来就会自动用行模式） |
+| `/new`（`/clear`） · `/save [名称]` | 新建对话（旧对话保留）· 保存当前对话 |
+| `/load` · `/sessions` | 切换已保存对话 · 跨聊天文件查看对话列表 |
+| `/model [名称\|序号]` | 查看模型列表（支持时实时拉取 `/models`）或切换模型 |
+| `/provider` · `/provider local <地址> [协议] [模型]` | 切换服务商 · 配置本地反代 API（非 Ollama，协议可选 `openai`/`anthropic`/`gemini`） |
+| `/provider add <名称> <地址> [协议] [模型]` | 添加自定义 API 服务商 |
+| `/effort [default\|none\|<档位>]` | 查看 / 设置思考强度（档位来自服务端 `/models`） |
+| `/think [on\|off]` · `/stream [on\|off]` | 思考过程显示开关 · 流式输出开关 |
+| `/temp [值\|off]` · `/top_p` · `/max` | 温度等采样参数（仅本次运行有效，不在快捷条） |
+| `/skill` · `/skill use <名称\|序号>` · `/skill off` | 管理自定义技能 · 手动启用 · 停用 |
+| `/skill new <名称> <指令>` | 新建自定义技能（绝不自动启用） |
+| `/system [文本\|-c]` | 系统提示词（仅本次运行有效） |
+| `/lang [zh\|en]` · `/export [路径]` · `/usage` | 切换语言 · 导出 Markdown · 查看 token 用量 |
+| `/retry` · `/undo [n]` · `/history` · `/exit` | 重答上一条 · 撤回 n 轮 · 查看历史 · 退出 |
 
-一次性模式下：**stdout 只有回答正文**，思考过程和用量信息输出到 stderr（`--quiet` 可全部关闭），方便脚本处理。
+## 聊天记录存放（`/store`）
 
-## 配置文件、会话与代理
+默认存放在 `aichat.py` 同目录的专用文件 **`chats.json`**（启动自动创建；全屏模式自动保存，`--plain` 行模式在 `/save` 时保存）。每个聊天文件可存多段对话，也能添加多个位置：
 
-- 配置目录默认 `~/.aichat`（本机即 `%USERPROFILE%\.aichat`），可用环境变量 `AICHAT_HOME` 改位置（**只改这个配置目录，不改默认聊天文件位置**）：
-  - `config.json`（在配置目录）：只保存**连接身份**——当前服务商、当前模型、超时、服务商列表与 API Key。系统提示词、temperature / top_p / max_tokens、stream、show_reasoning（`/think`）等运行时设置**只在本次运行有效，不写入配置文件**；旧配置里残留的这类字段启动时会被忽略，下次保存配置时会清掉。
-  - `storage.json`（在配置目录）：**聊天存放位置索引**（`files` 聊天文件路径列表、`active` 当前写入文件、`include_legacy` 旧版目录兼容开关，默认 `false`）；**只记路径，不存聊天内容**；用 `/store` 管理，重启后保留。
-  - `chats.json`（**固定在 `aichat.py` 所在目录**，即 `E:\干净的ai\chats.json`，也可用 `/store` 增加或切换其它目录/`.json` 文件，或用环境变量 `AICHAT_CHAT_FILE` 显式覆盖默认路径）：**默认专用聊天文件**——**启动即自动创建**，所有默认聊天记录集中保存在这一个文件里，每段对话独立记录在 `conversations` 列表中；全屏界面自动写入，再次启动自动恢复最近一段。每条消息只保留 `role / content / ts`；不含用量、系统提示词、服务商 / 模型、思考过程、当前技能；帮助、命令弹窗、错误提示、状态提示等界面内容永不进入聊天文件。`/load` 只载入消息，不改当前服务商 / 模型 / 系统提示词，用量按回答条数重置。
-  - `sessions/*.json`（`~/.aichat/sessions/`）：**旧版会话目录**（一段对话一个 JSON 文件）；**默认不读取、不写入、不显示**（可用 `/store legacy on` 查看或用 `/store merge` 合并进 `chats.json`），程序不会往这里写新对话。
-  - `skills/*.json`（在配置目录）：你**手动创建的自定义技能**（名称、指令、时间）；没有任何内置技能，当前是否启用不落盘。
-  - `exports/chat-*.md`（在配置目录下）：`/export` 默认导出位置
-- 持久化边界：**会写入磁盘的只有**连接信息（`config.json`）、聊天存放位置列表（`storage.json`）、每段对话的聊天正文（聊天文件）以及你自己创建的自定义技能；**不落盘**的有系统提示词、思考强度（`reasoning_effort`）、采样参数、`/think`、`/stream`、当前启用的技能、用量、思考过程、帮助/配置/历史/存储菜单等弹窗内容、模型/服务商/技能选择弹窗状态。
-- 行模式（`--plain` 或管道）不自动保存对话，用 `/save` 显式保存；它和全屏界面读写**同一套聊天文件**，可以互相 `/load`。
-- 配置文件和 `/config`、`/provider` 输出中 Key 一律打码；Key 优先级：命令行参数 > `config.json` > 环境变量。
-- 网络默认遵循系统代理环境变量（`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`）。访问 OpenAI / Gemini 需要代理时：
-  ```powershell
-  $env:HTTPS_PROXY = "http://127.0.0.1:7890"   # 或 python aichat.py --proxy http://127.0.0.1:7890
-  ```
-- **本地反代 / 内网地址永远直连**：`localhost`、`127.0.0.1`、`::1`、私有内网 IP、`host.docker.internal`、`*.local` 的请求不经过系统代理或 `--proxy`，不会因为系统里设置了代理而把本地反代请求转发出去。
-- **失效代理自动直连**：如果系统里残留的代理（例如 `127.0.0.1:7890` 但代理软件没开）端口连不上，程序会在请求前探测并自动改用直连，本次运行内记住该选择；因此 DeepSeek 官方 API 等能直连的服务不会因为失效的 `HTTP_PROXY` 报 `WinError 10061`。请求过程中代理突然退出也会回退直连重试一次。
+- `/store` 或 `/store open`：打开方向键可操作的存储管理器。
+- `/store add <路径>`：添加文件夹（用 `<文件夹>/chats.json`）或 `.json` 文件，多个用 `;` 分隔；`/store use <序号|路径>`：切换新对话写入哪个文件。
+- `/store set <p1;p2>` 替换列表；`/store rm <序号|路径>` 仅从列表移除（**不删除磁盘文件**）。
+- `/store merge [目标]` 合并各位置对话到一个文件（去重、保留源文件）；`/store default` 恢复默认。
+- 本地反代示例：`/provider local http://127.0.0.1:8080/v1 openai 模型名`（本机/内网自动直连、默认无需 Key；需要代理的远程接口用 `--proxy`）。
+- 环境变量：`AICHAT_CHAT_FILE`（指定默认聊天文件）、`AICHAT_HOME`（指定配置目录）。
 
-## 说明与限制
+## 语言与落盘边界
 
-- **无工具调用**：所有协议的请求体都不包含 `tools` / `functions`，程序也不会执行命令、读写文件或联网搜索；模型只能依据自身知识对话。自定义技能只是一段手动启用的附加指令文本，不会赋予任何工具能力。
-- 全屏界面固定占用 7 行：顶栏 + 顶部分隔线，以及底部 5 行（分隔线、输入行、提示行、快捷设置条、菜单栏）；旧版 conhost 下同样预留最右一列，帧宽不超过 `列数 - 1`，不会写满末列导致滚屏或残字。
-- 没有斜杠开头的普通文字都会作为聊天内容发送；以 `/` 开头才当命令解析（未知命令只在底部提示，不会发给模型）。
-- 历史消息里只保存并发送 `role + content`，思考过程只用于本地显示和导出，不进入上下文。
-- 帮助、配置、用量、历史等弹窗和状态提示都是临时界面元素，关闭即消失，不写入对话记录或会话文件。
-- 已通过 **980 项本地 mock 自动化测试**（行模式 226 项 + 全屏 TUI 754 项，覆盖 OpenAI 兼容 / Anthropic / Gemini 的流式与非流式、全部命令、两排方向键导航、3 项快捷设置条、思考强度向服务端 /models 获取档位与缓存、无 effort 元数据报错、400 自动降级、自定义技能新建/启用/编辑/删除/不自动使用、参数面板、多对话自动保存与切换、**多位置/多聊天文件容器存储 `/store`（默认固定与 aichat.py 同目录且启动即自动创建空容器、`AICHAT_HOME` 不改变默认聊天文件位置、`AICHAT_CHAT_FILE` 显式覆盖、目录/`.json` 路径解析、`;` 分隔多路径、每个聊天文件多段对话、跨文件继续对话写回原文件、`storage.json` 独立持久化、`add/use/set/rm/merge/legacy/default` 子命令、默认不混入旧 `sessions` 目录、`/store legacy on` 查看与旧格式写回、关闭 legacy 时 `merge` 仍合并旧对话且列表去重、损坏 JSON 拒绝覆盖保护）**、数字直选弹窗、流式中断、重试与降级、布局宽度与预留末列、失效代理自动直连、本地反代 API（非 Ollama）配置/无 Key/可选 Key/直连绕过代理/Anthropic 与 Gemini 本地反代/一次性 CLI、一次性模式、多行输入、持久化边界等）；已在旧版 Windows conhost 真实渲染检查（顶栏、`/store` 聊天文件管理界面、长路径菜单与弹窗对齐正常，无残字/滚屏）；此前版本也用真实 DeepSeek 官方 API 做过极小请求验证（`--max-tokens 8`；`--effort high` 与 `--effort none` 均成功，且 `--effort` 会先向官方 `/models` 校验服务端档位）。
+- **语言**：默认跟随系统语言；`/lang` 切换会记入 `storage.json` 的 `lang`；`--lang` 或 `AICHAT_LANG` 只对本次运行有效。
+- **聊天文件（默认同目录 `chats.json`）**：只存对话标题/时间戳和消息的 `role` / `content` / `ts`，不存思考过程、用量或技能。
+- **`config.json`（`~/.aichat/`）**：只存连接身份（服务商、base_url、API Key、当前 provider/model、超时、版本）。
+- **`storage.json`（`~/.aichat/`）**：只存聊天文件位置列表、写入目标、旧目录开关和语言 `lang`。
+- **绝不落盘到 config 或聊天文件**：`/help` 与菜单、系统提示词、温度/top_p/max_tokens、思考强度、当前技能、token 用量。
+
+MIT 协议（[LICENSE](LICENSE)）· 仓库：<https://github.com/lijie-gh/aichat-cli>

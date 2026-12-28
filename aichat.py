@@ -54,7 +54,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-VERSION = "2.3.1"
+VERSION = "2.4.0"
 USER_AGENT = f"aichat-cli/{VERSION}"
 
 # ---------------------------------------------------------------------------
@@ -311,6 +311,557 @@ def sessions_dir() -> Path:
     d = home_dir() / "sessions"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+# ---------------------------------------------------------------------------
+# 中英双语界面（/lang zh|en、--lang zh|en、AICHAT_LANG=zh|en）：
+#   * 默认按系统界面语言选择（中文系统为中文，其它系统为英文，可用环境变量覆盖）
+#   * /lang 选择持久化到 storage.json 的 lang 字段；绝不写入 config.json（保持连接配置纯净）
+#   * --lang 与 AICHAT_LANG 仅本次运行有效，不覆盖已保存的语言偏好
+#   * tr_ui 只作用于界面文本（菜单、快捷设置、弹窗、提示、help），绝不改动聊天正文与请求体
+# ---------------------------------------------------------------------------
+_UI_LANG = "zh"
+
+
+def _normalize_lang(val: Any) -> str:
+    s = str(val or "").strip().lower().replace("_", "-")
+    if s in ("zh", "zh-cn", "zh-hans", "cn", "中文"):
+        return "zh"
+    if s in ("en", "en-us", "en-gb", "english", "英文"):
+        return "en"
+    return ""
+
+
+def _detect_default_lang() -> str:
+    env = _normalize_lang(os.environ.get("AICHAT_LANG", ""))
+    if env:
+        return env
+    try:
+        if os.name == "nt":
+            import ctypes
+            langid = int(ctypes.windll.kernel32.GetUserDefaultUILanguage())
+            return "zh" if (langid & 0x3FF) == 0x04 else "en"
+    except Exception:
+        pass
+    try:
+        import locale
+        loc = ""
+        fn = getattr(locale, "getdefaultlocale", None)
+        if fn:
+            loc = str(fn()[0] or "")
+        if not loc:
+            loc = str(locale.getlocale()[0] or "")
+        return "zh" if loc.lower().startswith("zh") else ("en" if loc else "zh")
+    except Exception:
+        return "zh"
+
+
+_UI_LANG = _detect_default_lang()
+
+
+def ui_lang() -> str:
+    return _UI_LANG
+
+
+def _read_saved_lang() -> str:
+    try:
+        p = home_dir() / "storage.json"
+        if p.exists():
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return _normalize_lang(data.get("lang"))
+    except Exception:
+        pass
+    return ""
+
+
+def init_ui_lang(cli_lang: Optional[str] = None) -> None:
+    """进程入口初始化界面语言：CLI --lang > 环境变量 AICHAT_LANG > storage.json 保存值 > 系统默认。"""
+    global _UI_LANG
+    if cli_lang:
+        norm = _normalize_lang(cli_lang)
+        if norm:
+            _UI_LANG = norm
+            return
+    env_lang = _normalize_lang(os.environ.get("AICHAT_LANG", ""))
+    if env_lang:
+        _UI_LANG = env_lang
+        return
+    _UI_LANG = _read_saved_lang() or _detect_default_lang()
+
+
+def set_ui_lang(lang: Any, persist: bool = True) -> str:
+    """切换界面语言（zh / en）；persist=True 时写入独立 storage.json（不动 config.json）。"""
+    global _UI_LANG
+    norm = _normalize_lang(lang)
+    if not norm:
+        raise ValueError("不支持的语言：" + str(lang) + "（可选：zh 中文 / en English）")
+    _UI_LANG = norm
+    if persist:
+        try:
+            spath = home_dir() / "storage.json"
+            data: Dict[str, Any] = {}
+            if spath.exists():
+                with open(spath, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    data = raw
+            if "files" not in data or "active" not in data:
+                # 尚未生成过 storage.json 时，用默认位置结构初始化，避免丢字段
+                d = str(default_chat_file())
+                data = {"version": 1, "files": [d], "active": d, "include_legacy": False, **data}
+            data["lang"] = norm
+            spath.parent.mkdir(parents=True, exist_ok=True)
+            tmp = spath.with_name(spath.name + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+            os.replace(tmp, spath)
+        except OSError:
+            pass
+    return _UI_LANG
+
+
+_UI_EXACT_EN: Dict[str, str] = {
+    # 底部菜单与快捷设置
+    "对话": "Chats", "模型": "Model", "服务": "API", "新建": "New",
+    "参数": "Params", "历史": "History", "帮助": "Help", "退出": "Exit",
+    "思考过程": "Thinking", "思考强度": "Effort", "流式输出": "Stream",
+    "开": "On", "关": "Off", "默认": "default", "低": "Low", "高": "High", "最大": "Max",
+    "错误：": "Error: ", "错误": "Error",
+    # 主界面提示与顶栏
+    "输入消息，或 ←→ 选菜单/快捷设置，Enter 打开，/ 命令…":
+        "Type a message, or ←→ menu/settings, Enter open, / commands…",
+    "←→ 选择 · ↑ 到快捷设置 · Enter 打开 · ↓ 历史(有输入时) · Tab 命令 · PgUp/PgDn 翻页 · Ctrl+C 清空 · Ctrl+D 退出":
+        "←→ select · ↑ settings · Enter open · ↓ history · Tab cmds · PgUp/PgDn scroll · Ctrl+D exit",
+    "快捷设置：←→ 选择 · Enter 切换/打开 · ↓ / Esc 返回菜单 · ↑ 同排":
+        "Settings: ←→ select · Enter toggle/open · ↓ / Esc back to menu",
+    "↑↓ 选择 · Enter 执行 · Tab 补全 · Esc 取消":
+        "↑↓ select · Enter run · Tab complete · Esc cancel",
+    "生成中": "Generating", "思考中": "Thinking", "等待响应": "Waiting",
+    "Esc 中断生成": "Esc to stop", "正在生成中，按 Esc 中断": "Generating... press Esc to stop",
+    "▌ 你": "▌ You", "▌ AI": "▌ AI", "▌ 请求失败": "▌ Request failed", "已中断": "interrupted",
+    # 通用弹窗 footer / label
+    "Esc 关闭": "Esc to close",
+    "↑↓ 选择 · 数字键 直接打开 · Enter 确认 · Esc 关闭": "↑↓ select · 1-9 direct · Enter confirm · Esc close",
+    "↑↓ 选择 · 数字键 直接切换 · Enter 确认 · Esc 取消": "↑↓ select · 1-9 direct · Enter confirm · Esc cancel",
+    "↑↓ 选择 · 数字键 直接切换 · Enter 打开 · Esc 取消": "↑↓ select · 1-9 direct · Enter open · Esc cancel",
+    "↑↓ 选择 · 数字键 直接选择 · Enter 手动启用/打开 · Esc 关闭": "↑↓ select · 1-9 direct · Enter enable/open · Esc close",
+    "↑↓ / PgUp PgDn 滚动 · Esc 关闭": "↑↓ / PgUp PgDn scroll · Esc close",
+    "Enter 确认 · Esc 取消": "Enter confirm · Esc cancel",
+    "Enter 保存 · Esc 取消": "Enter save · Esc cancel",
+    "Enter 应用 · 留空 = API 默认 · Esc 取消": "Enter apply · empty = API default · Esc cancel",
+    "Enter 应用 · 清空后 Enter 取消设置 · Esc 取消": "Enter apply · clear + Enter to unset · Esc cancel",
+    "Enter 下一步 · Esc 取消（技能全部自定义）": "Enter next · Esc cancel (all skills user-defined)",
+    "Enter 保存（保存后不会自动启用）· Esc 取消": "Enter save (not auto-enabled) · Esc cancel",
+    "Enter 保存（不会自动启用）· Esc 取消": "Enter save (never auto-enabled) · Esc cancel",
+    "路径 › ": "Path › ", "名称 › ": "Name › ", "指令 › ": "Instruction › ",
+    "模型名 › ": "Model name › ", "服务商 › ": "Provider › ", "名称/序号 › ": "Name/index › ",
+    # 模型 / 服务商 / 思考强度弹窗
+    "选择模型": "Select model", "选择服务商": "Select provider", "选择思考强度": "Select reasoning effort",
+    "思考强度（服务端档位）": "Reasoning effort (server levels)",
+    "自定义模型…": "Custom model…", "输入模型名称…": "Enter model name…",
+    "当前模型": "Current", "服务端推荐": "Server default", "服务端默认": "Server default",
+    "默认（不发送 reasoning_effort）": "Default (omit reasoning_effort)",
+    "关（none，关闭思考）": "Off (none — disable thinking)",
+    "留空或 default = 服务端默认": "Empty or default = server default",
+    "不发送 reasoning_effort，用服务端默认": "Omit reasoning_effort; use server default",
+    "发送 none 关闭思考": "Send none to disable thinking",
+    # 参数面板
+    "参数设置（仅本次运行有效）": "Parameters (session only)", "参数设置": "Parameters",
+    "温度 temperature": "Temperature", "核采样 top_p": "Top-p sampling", "最大输出 max_tokens": "Max tokens",
+    "系统提示词": "System prompt", "思考过程显示": "Show reasoning", "思考强度": "Reasoning effort",
+    "流式输出": "Streaming", "修改 temperature…": "Set temperature…", "修改 top_p…": "Set top_p…",
+    "修改 max_tokens…": "Set max_tokens…", "编辑系统提示词…": "Edit system prompt…",
+    "off（使用 API 默认）": "off (API default)",
+    # 对话列表 / 技能 / 存储管理
+    "对话列表": "Conversations", "对话列表（暂无已保存对话）": "Conversations (no saved chats yet)",
+    "＋ 新建对话": "+ New chat", "新建对话": "New chat", "新对话": "New chat",
+    "存储位置与聊天文件…": "Storage locations & files…",
+    "保留现有对话，开始一段新对话": "Keep existing chats and start a new one",
+    "管理存放目录 / 多个聊天文件（/store）": "Manage folders / multiple chat files (/store)",
+    "当前": "Current", "条消息": "messages",
+    "当前启用 · ": "Active · ", "指令：": "Instruction: ",
+    "自定义技能（全部自定义，手动启用）": "Custom skills (user-defined, manual only)",
+    "自定义技能": "Custom skills", "没有任何自定义技能": "No custom skills yet",
+    "＋ 新建技能…": "+ New skill…", "停用当前技能": "Disable current skill",
+    "当前技能": "Current skill", "未启用技能": "No skill active",
+    "新建自定义技能（1/2）：名称": "New custom skill (1/2): name",
+    "新建自定义技能（2/2）：指令": "New custom skill (2/2): instructions",
+    "编辑技能指令": "Edit skill instructions",
+    "聊天存储管理": "Chat storage manager",
+    "＋ 添加聊天文件位置…": "+ Add chat file location…",
+    "设为当前写入文件…": "Set active write file…",
+    "设置全部位置（替换列表）…": "Set all locations (replace list)…",
+    "从列表移除位置…": "Remove a location from list…",
+    "合并全部位置与旧对话到此文件…": "Merge all locations & legacy chats here…",
+    "恢复默认位置（与 aichat.py 同目录）": "Reset to default (next to aichat.py)",
+    "查看详细用法": "Show detailed help",
+    "设为当前写入文件": "Set as active write file",
+    "查看这里的对话": "Browse conversations in this file",
+    "把其它位置与旧对话合并到此文件": "Merge other locations & legacy chats here",
+    "从列表移除（不删除文件）": "Remove from list (keep file on disk)",
+    "返回存储管理": "Back to storage manager",
+    "当前已是当前写入": "Already the active write file",
+    "之后新建的对话保存到这里": "New conversations will be saved here",
+    "列出这个聊天文件中的所有对话，Enter 切换": "List chats in this file; Enter to open",
+    "自动去重；不删除其它位置的源文件": "Deduplicates; never deletes source files",
+    "仅从位置列表移出，磁盘文件原样保留": "Removed from list only; file kept on disk",
+    "添加聊天文件位置（可用 ; 分隔多个）": "Add chat file location(s) (; separated)",
+    "设置全部聊天文件位置（替换列表，; 分隔）": "Set all chat file locations (replace list, ; separated)",
+    "选择当前写入的聊天文件（新对话保存到这里）": "Select active write file (new chats saved here)",
+    "选择要从列表移除的位置（不删除磁盘文件）": "Select location to remove from list (files kept)",
+    "以 .json 结尾=聊天文件，否则=目录（用其中 chats.json）· Enter 添加 · Esc 取消":
+        ".json = chat file, otherwise folder (uses chats.json) · Enter add · Esc cancel",
+    "以 .json 结尾=聊天文件，否则=目录 · Enter 替换列表 · Esc 取消":
+        ".json = chat file, otherwise folder · Enter replace list · Esc cancel",
+    "尚未创建（首次保存时生成）": "Not created yet (created on first save)",
+    "文件读取失败（查看 /store 详情）": "Read error (see /store info)",
+    "聊天存储管理 /store": "Chat storage manager /store", "聊天存储详情": "Chat storage details",
+    "指定之后新建对话保存到哪个聊天文件": "Which chat file new conversations are saved to",
+    "输入一个或多个位置，用 ; 分隔": "One or more locations separated by ;",
+    "只移出列表，绝不删除磁盘上的文件": "Only removed from list; never deletes files on disk",
+    "合并到当前写入文件（去重、不删源文件）": "Merge into active write file (dedup, keep source files)",
+    "目录或 .json 文件；可用 ; 分隔多个": "Folder or .json file; separate multiple with ;",
+    # help / 信息弹窗标题与文本标签
+    "配置与文件位置": "Configuration & file locations", "当前配置": "Current configuration",
+    "当前会话用量": "Current session usage", "Token 用量": "Token usage",
+    "历史消息": "Message history", "查看历史": "History",
+    "键盘": "Keyboard", "菜单操作（无需输入斜杠命令）": "Menu controls (no slash command needed)",
+    "快捷设置（常驻底部，无需命令，仅本次运行有效）": "Quick settings (bottom bar, session only)",
+    "自定义技能（全部自定义、手动启用，绝不自动使用）": "Custom skills (100% user-defined, manual only)",
+    "模型与参数": "Models & parameters", "会话与其他": "Sessions & misc", "保存策略": "Persistence policy",
+    # 斜杠命令面板描述与参数占位
+    "[名称|序号]": "[name|index]", "[名称|add|url|local|del]": "[name|add|url|local|del]",
+    "[文本|-c]": "[text|-c]", "[名称]": "[name]", "[路径]": "[path]", "[值|off]": "[val|off]",
+    "[on|off]": "[on|off]", "[default|none|<服务端档位>]": "[default|none|<server-level>]",
+    "[use|off|new|edit|del]": "[use|off|new|edit|del]", "[key|-c]": "[key|-c]", "[zh|en]": "[zh|en]",
+    "切换模型": "Switch model", "切换 / 管理服务商（含本地反代）": "Switch / manage API providers (incl. local relay)",
+    "新建对话（旧对话保留）": "New chat (previous chats kept)", "重新生成上一条回答": "Regenerate last reply",
+    "撤回最近 n 轮对话": "Undo last n turns", "删除某条消息": "Delete a message by index",
+    "查看历史消息": "Show message history", "系统提示词（仅本次有效）": "System prompt (session only)",
+    "保存 / 重命名当前对话": "Save / rename current chat", "切换对话": "Switch conversation",
+    "对话列表（跨聊天文件切换 / 新建）": "Conversation list (switch / create across files)",
+    "聊天文件存放位置（多位置 / 多文件）": "Chat storage locations (multiple files/folders)",
+    "导出 Markdown": "Export as Markdown", "查看 token 用量": "Show token usage",
+    "查看当前配置": "Show current configuration", "设置 temperature": "Set temperature",
+    "设置 top_p": "Set top_p", "设置 max_tokens": "Set max_tokens", "显示 / 隐藏思考过程": "Show / hide reasoning",
+    "思考强度（档位来自服务端 /models）": "Reasoning effort (levels fetched from server /models)",
+    "流式 / 非流式输出": "Streaming on / off", "自定义技能（手动启用）": "Custom skills (manual enable)",
+    "设置 API Key": "Set API key", "显示帮助": "Show help", "界面语言 / UI language": "界面语言 / UI language",
+    "界面语言": "Interface language",
+    # 提示条 / toast / 命令结果（精确串）
+    "思考过程显示：开": "Show reasoning: On", "思考过程显示：关": "Show reasoning: Off",
+    "流式输出：开": "Streaming: On", "流式输出：关": "Streaming: Off",
+    "没有需要回复的消息": "No message to reply to", "当前对话还没有消息": "Current chat has no messages yet",
+    "已中断生成；/retry 可重新生成": "Generation stopped; /retry to regenerate",
+    "模型返回了空内容": "Model returned empty content", "已退出": "Exited",
+    "（已中断生成；输入 /retry 可重新生成）": "(generation interrupted; type /retry to regenerate)",
+    "（模型返回了空内容）": "(model returned empty content)",
+    "当前会话还没有消息。": "Current session has no messages yet.",
+    "没有任何内置技能": "No built-in skills", "没有任何内置技能（初始列表为空）": "No built-in skills (list empty)",
+    "已停用技能（不再附加任何自定义技能指令）": "Skill disabled (no custom instructions appended)",
+    "没有需要回复的用户消息。": "No user message to reply to.",
+    "已开始新会话（上下文、用量与当前技能已清空；系统提示词与设置仅本次运行有效，仍保留）。":
+        "Started a new chat (context, usage and active skill cleared; system prompt and settings kept for this session).",
+    "已撤回 2 条消息": "Removed last 2 messages",
+    "已达输出上限": "output limit reached",
+    "未返回 token 用量": "no token usage",
+    "未注明": "unspecified",
+    "reasoning_effort = none（关闭思考模式）": "reasoning_effort = none (disable thinking)",
+    "↑↓ 选择 · 数字键 直选 · Enter 确认 · Esc 取消": "↑↓ select · 1-9 direct · Enter confirm · Esc cancel",
+    "路径 ›": "Path ›", "名称 ›": "Name ›", "指令 ›": "Instruction ›",
+    "模型名 ›": "Model ›", "服务商 ›": "Provider ›", "名称/序号 ›": "Name/index ›", "系统 ›": "System ›",
+    "· 纯聊天 AI 命令行（无工具调用）": "· Pure-chat AI CLI (no tool calls)",
+    "输入 /help 查看命令，/exit 退出；Ctrl+C 可中断生成，Ctrl+D 退出；行尾加 \\ 可换行续写":
+        "Type /help for commands, /exit to quit; Ctrl+C interrupts generation, Ctrl+D exits; trailing \\ for newline",
+    # 模型 / 服务商 / 技能 / 参数面板补充词条
+    "切换服务商": "Switch provider",
+    "通用对话": "General chat", "深度思考（显示思维链）": "Deep reasoning (shows CoT)",
+    "输入任意模型名": "Enter any model name",
+    "DeepSeek 官方": "DeepSeek Official", "本地反代 API（非 Ollama）": "Local relay API (non-Ollama)",
+    "Kimi（月之暗面）": "Kimi (Moonshot)", "智谱 GLM": "Zhipu GLM",
+    "通义千问（DashScope 兼容模式）": "Qwen (DashScope compatible)",
+    "硅基流动 SiliconFlow": "SiliconFlow", "Ollama 本地模型": "Ollama (local models)",
+    "配置本地反代 API…": "Configure local relay API…", "配置本地反代 API": "Configure local relay API",
+    "非 Ollama · /provider local <地址> [协议] [模型]": "Non-Ollama · /provider local <url> [protocol] [model]",
+    "添加自定义服务商…": "Add custom provider…", "添加自定义服务商": "Add custom provider",
+    "填好命令后回车": "Type command and press Enter",
+    "↑↓ 选择 · 数字键 1~9 直选 · Enter 打开 · Esc 关闭": "↑↓ select · 1-9 direct · Enter open · Esc close",
+    "/store 命令格式与路径规则": "/store command syntax & path rules",
+    "自定义技能（全部手动启用，不会自动使用）": "Custom skills (manual enable only, never auto-used)",
+    "不使用技能": "No skill (disable)", "当前启用": "Active now",
+    "名称 + 指令，全部自定义；保存后不自动启用": "Name + instructions, all custom; saved but never auto-enabled",
+    "参数与设置（运行时设置仅本次运行有效）": "Parameters & settings (session-only, not persisted)",
+    "显示思考过程": "Show reasoning",
+    "↑↓ 选择 · 数字键 直接打开 · Enter 打开 · Esc 返回": "↑↓ select · 1-9 direct · Enter open · Esc back",
+    "设为当前写入文件": "Set active write file",
+    "API 默认": "API default", "（未设置）": "(not set)",
+    "档位向服务端 /models 获取": "levels fetched from server /models",
+    "<序号>": "<index>", "[序号]": "[index]", "<名称>": "<name>", "<文本>": "<text>",
+}
+
+
+_UI_REGEX_EN: List[Any] = [
+    (re.compile(r"^(\d+) 条消息$"), r"\1 msgs"),
+    (re.compile(r"^技能:(.+)$"), r"Skill:\1"),
+    (re.compile(r"^输入 (\S+) → 输出 (\S+) tokens$"), r"in \1 → out \2 tokens"),
+    (re.compile(r"^思考 (\S+)$"), r"reasoning \1"),
+    (re.compile(r"^缓存命中 (\S+)$"), r"cache hit \1"),
+    (re.compile(r"^思考强度：(.+)（不发送 reasoning_effort，服务端默认(.*)） · 仅本次运行有效$"), r"Effort: \1 (omit reasoning_effort; server default\2) · session only"),
+    (re.compile(r"^思考强度：(.+)（none，关闭思考） · 仅本次运行有效$"), r"Effort: \1 (none — thinking off) · session only"),
+    (re.compile(r"^思考强度：(.+)（(.+)） · 仅本次运行有效$"), r"Effort: \1 (\2) · session only"),
+    (re.compile(r"^思考强度：(.+)$"), r"Effort: \1"),
+    (re.compile(r"^思考过程显示：(.+)（仅本次运行有效）$"), r"Show reasoning: \1 (session only)"),
+    (re.compile(r"^流式输出：(.+)（仅本次运行有效）$"), r"Streaming: \1 (session only)"),
+    (re.compile(r"^已手动启用技能：(.+)（仅本次运行有效，不会自动使用）$"), r"Skill enabled manually: \1 (session only, never auto-used)"),
+    (re.compile(r"^已停用技能$"), r"Skill disabled"),
+    (re.compile(r"^已删除技能：(.+)$"), r"Skill deleted: \1"),
+    (re.compile(r"^已保存技能：(.+)$"), r"Skill saved: \1"),
+    (re.compile(r"^已新建并保存技能：(.+)（不会自动启用）$"), r"Skill created: \1 (not auto-enabled)"),
+    (re.compile(r"^已更新技能：(.+)（不会自动启用）$"), r"Skill updated: \1 (not auto-enabled)"),
+    (re.compile(r"^找不到自定义技能：(.+)$"), r"Custom skill not found: \1"),
+    (re.compile(r"^用法：/skill (.+)$"), r"Usage: /skill \1"),
+    (re.compile(r"^当前 · (.+)$"), lambda m: "Current · " + tr_ui(m.group(1))),
+    (re.compile(r"^(.+) 条消息 · (.+)$"), r"\1 msgs · \2"),
+    (re.compile(r"^(\d+) 段对话$"), r"\1 chats"),
+    (re.compile(r"^当前写入 · (.+)$"), lambda m: "Active write · " + tr_ui(m.group(1))),
+    (re.compile(r"^当前写入 · (.*)$"), r"Active write · \1"),
+    (re.compile(r"^当前写入文件：(.+)$"), r"Active write file: \1"),
+    (re.compile(r"^当前写入聊天文件：(.+)$"), r"Active write chat file: \1"),
+    (re.compile(r"^已恢复上次对话：(.+)（(\d+) 条消息(.*)$"), r"Resumed last chat: \1 (\2 messages\3"),
+    (re.compile(r"^已载入对话：(.+)（(\d+) 条消息；技能已停用）$"), r"Loaded chat: \1 (\2 messages; skill disabled)"),
+    (re.compile(r"^已载入会话：(.+)（(\d+) 条消息）$"), r"Loaded session: \1 (\2 messages)"),
+    (re.compile(r"^已保存对话：(.+)（(\d+) 条消息）(.*)$"), r"Saved chat: \1 (\2 messages)\3"),
+    (re.compile(r"^已保存会话：(.+)（(\d+) 条消息）$"), r"Saved session: \1 (\2 messages)"),
+    (re.compile(r"^聊天文件：(.+)（该文件共 (\d+) 段对话）$"), r"Chat file: \1 (\2 conversations in this file)"),
+    (re.compile(r"^已删除第 (\d+) 条消息$"), r"Deleted message #\1"),
+    (re.compile(r"^找不到对话：(.+)$"), r"Conversation not found: \1"),
+    (re.compile(r"^找不到会话：(.+)$"), r"Session not found: \1"),
+    (re.compile(r"^保存对话失败：(.+)$"), r"Failed to save chat: \1"),
+    (re.compile(r"^保存失败：(.+)$"), r"Save failed: \1"),
+    (re.compile(r"^用法：(.+)$"), r"Usage: \1"),
+    (re.compile(r"^已切换到服务商：(.+)$"), r"Switched provider: \1"),
+    (re.compile(r"^模型已切换为：(.+)$"), r"Model switched to: \1"),
+    (re.compile(r"^当前模型：(.+)$"), r"Current model: \1"),
+    (re.compile(r"^已设置温度：(.+)$"), r"Temperature set to: \1"),
+    (re.compile(r"^temperature = (.+)$"), r"temperature = \1"),
+    (re.compile(r"^top_p = (.+)$"), r"top_p = \1"),
+    (re.compile(r"^max_tokens = (.+)$"), r"max_tokens = \1"),
+    (re.compile(r"^未知命令：(.+)$"), r"Unknown command: \1"),
+    (re.compile(r"^服务商：(.+)$"), r"Provider: \1"),
+    (re.compile(r"^模型：(.+)$"), r"Model: \1"),
+    (re.compile(r"^已从列表移除（文件仍保留在磁盘上）：(.+)$"), r"Removed from list (file kept on disk): \1"),
+    (re.compile(r"^已恢复默认聊天文件：(.+)$"), r"Reset to default chat file: \1"),
+    (re.compile(r"^已添加 (\d+) 个聊天文件位置：$"), r"Added \1 chat file location(s):"),
+    (re.compile(r"^旧版会话目录兼容显示：(.+)（(.+)）$"), r"Legacy sessions folder display: \1 (\2)"),
+    (re.compile(r"^旧版会话目录兼容显示：开$"), r"Legacy sessions folder display: On"),
+    (re.compile(r"^旧版会话目录兼容显示：关$"), r"Legacy sessions folder display: Off"),
+    (re.compile(r"^设为当前写入文件…$"), r"Set active write file…"),
+    (re.compile(r"^当前 · (\d+) 条消息 · (.+)$"), r"Current · \1 msgs · \2"),
+    (re.compile(r"^不发送 reasoning_effort，由服务端默认（(.+)）$"), r"Omit reasoning_effort (server default: \1)"),
+    (re.compile(r"^不发送 reasoning_effort，由服务端默认处理$"), r"Omit reasoning_effort (server default)"),
+    (re.compile(r"^reasoning_effort = (.+)（服务端默认档位）$"), r"reasoning_effort = \1 (server default)"),
+    (re.compile(r"^思考强度 · (.+) · 档位来自服务端 /models（默认 (.+)）· 仅本次运行有效$"),
+     r"Effort · \1 · server /models (default \2) · session only"),
+    (re.compile(r"^对话列表 · (.+)$"), r"Conversations · \1"),
+    (re.compile(r"^选择模型（当前 (.+)）$"), r"Select model (current: \1)"),
+    (re.compile(r"^选择服务商（当前 (.+)）$"), r"Select provider (current: \1)"),
+    # 复合结构优先放在靠前位置（递归调用 tr_ui 翻译子段）
+    (re.compile(r"^(.+) · (openai|anthropic|gemini) · (Key 未设置|Key 已配置|无需 Key)$"),
+     lambda m: tr_ui(m.group(1)) + f" · {m.group(2)} · " + {"Key 未设置": "Key: not set", "Key 已配置": "Key: set", "无需 Key": "no Key needed"}[m.group(3)]),
+    (re.compile(r"^当前：(.*)$"), lambda m: "Current: " + tr_ui(m.group(1))),
+    (re.compile(r"^当前 · (.+)$"), lambda m: "Current · " + tr_ui(m.group(1))),
+    (re.compile(r"^默认（(.*)）$"), lambda m: "default (" + tr_ui(m.group(1)) + ")"),
+    (re.compile(r"^默认 · (.+)$"), lambda m: "default · " + tr_ui(m.group(1))),
+    (re.compile(r"^开启 · (.+)$"), r"On · \1"),
+    (re.compile(r"^切换模型 · (.+)$"), r"Switch model · \1"),
+    (re.compile(r"^聊天存储管理 · 当前写入 (.+)$"), r"Chat storage · active write: \1"),
+    (re.compile(r"^(\d+) 段对话( · .*)$"), r"\1 chats\2"),
+    (re.compile(r"^(\d+) 段对话$"), r"\1 chats"),
+    (re.compile(r"^默认关 · 目录 (.+) · Enter 切换$"), r"Off by default · folder \1 · Enter toggles"),
+    (re.compile(r"^不发送 reasoning_effort，由服务端默认（(.+)）$"), r"Omit reasoning_effort (server default: \1)"),
+    (re.compile(r"^不发送 reasoning_effort，由服务端默认处理$"), r"Omit reasoning_effort (server default)"),
+]
+
+
+def tr_ui(s: Any) -> str:
+    """把界面文本翻译成当前界面语言（当前为中文时原样返回；英文时按精确表 + 正则模板翻译）。"""
+    text = str(s if s is not None else "")
+    if _UI_LANG != "en" or not text:
+        return text
+    out_lines: List[str] = []
+    for ln in text.split("\n"):
+        stripped = ln.strip()
+        if not stripped:
+            out_lines.append(ln)
+            continue
+        lead = ln[:len(ln) - len(ln.lstrip())]
+        trail = ln[len(ln.rstrip()):]
+        if stripped in _UI_EXACT_EN:
+            out_lines.append(lead + _UI_EXACT_EN[stripped] + trail)
+            continue
+        # 处理把空格/下划线/空格拼接的标签（如 "设为当前写入文件" 无尾空格版）
+        key_alt = stripped.rstrip("…")
+        hit = None
+        for k, v in _UI_EXACT_EN.items():
+            if k.rstrip("…") == key_alt and k.endswith("…"):
+                hit = v
+                break
+        if hit is not None and stripped.endswith("…"):
+            out_lines.append(lead + hit)
+            continue
+        matched = False
+        for pat, repl in _UI_REGEX_EN:
+            m = pat.match(stripped)
+            if m:
+                res = repl(m) if callable(repl) else m.expand(repl)
+                out_lines.append(lead + res + trail)
+                matched = True
+                break
+        if not matched:
+            out_lines.append(ln)
+    return "\n".join(out_lines)
+
+
+STORE_HELP_TEXT_EN = """/store - Chat storage locations & files (multi-location / multi-file / many chats per file)
+
+Usage:
+  /store                     Show current write file and all configured locations
+  /store info                Detailed storage summary
+  /store add <p1[;p2...]>    Add locations (.json = chat file; folder = folder/chats.json; ; separated)
+  /store use <index|path>    Set which chat file new conversations are written to
+  /store set <p1[;p2...]>    Replace the whole location list
+  /store rm <index|path>     Remove a location from list (never deletes files on disk)
+  /store merge [target]      Merge all locations + legacy sessions into target (default: active file; dedup; keeps sources)
+  /store default             Reset active & location list to chats.json next to aichat.py
+  /store legacy [on|off]     Show/hide legacy sessions in ~/.aichat/sessions (default: off)
+
+Persistence & behavior:
+  * storage.json stores ONLY the list of file paths, active file, legacy flag and UI language (never chat text).
+  * Each chat file is UTF-8 JSON {"version":1,"conversations":[...]}; can hold many conversations.
+  * Line mode saves only on /save; full-screen TUI auto-saves every turn to the active write file."""
+
+
+def tui_help_lines() -> List[str]:
+    return TUI_HELP_LINES_EN if _UI_LANG == "en" else TUI_HELP_LINES
+
+
+TUI_HELP_LINES_EN: List[str] = [
+    "Keyboard",
+    "  Enter send · Tab complete / open command palette · ←→ move cursor · trailing \\ + Enter = newline",
+    "  Esc close modal / stop generation / clear input",
+    "  Ctrl+C stop or clear input (exit when input empty) · Ctrl+D quit",
+    "  When input is empty: ←→ select in current row, ↑↓ switch between Quick Settings row and Menu row",
+    "",
+    "Menu navigation (no slash commands needed)",
+    "  Bottom menu: Chats / Model / API / New / Params / History / Help / Exit",
+    "  ←→ select item · ↑ go up to quick settings · ↓ back down to menu · Enter open / toggle",
+    "  Tab on empty input: open full command menu (↑↓ choose, Enter run)",
+    "  In modals: ↑↓ navigate · digit keys 1-9 quick select · Enter confirm · Esc close",
+    "",
+    "Quick settings (always at bottom, session-only)",
+    "  Quick bar: Thinking:On │ Effort:default │ Stream:On",
+    "  Effort levels come live from server /models metadata (supported_levels / default_level), never hardcoded",
+    "  Default omits reasoning_effort; Off sends none",
+    "  Temperature is not on the quick bar — use Params menu or /temp. Skills are managed via /skill",
+    "",
+    "Custom skills (100% user-defined, manual enable only)",
+    "  Skills are user-created (name + instruction) stored in the skills folder. No built-in skills.",
+    "  /skill opens the skill list (Enter manually enables; create / edit / delete from the list)",
+    "  /skill use <name|index> · /skill off · /skill new <name> <instruction> · /skill del <name>",
+    "  Never auto-enabled; deactivated on /new, /load and restart; never saved into chat history",
+    "",
+    "Language / 界面语言",
+    "  /lang en or /lang zh  Switch UI language (saved to storage.json, survives restarts)",
+    "  --lang en|zh or AICHAT_LANG=en|zh  Override UI language for this run only",
+    "",
+    "Chats",
+    "  /new new chat (old ones kept, skill disabled) · /retry regenerate · /undo [n] · /del <index>",
+    "  /history [index] · /system [text|-c] system prompt (session only)",
+    "  /sessions or /load opens conversation list (across all chat files)",
+    "",
+    "Chat storage /store (multi-location / multi-file / many chats per file)",
+    "  Default chat file: chats.json in the same folder as aichat.py (auto-created on startup)",
+    "  /store open storage manager · /store add <path> · /store use <index|path> · /store set <p1;p2>",
+    "  /store rm <index|path> · /store merge [target] · /store default · /store legacy on|off",
+    "",
+    "Models & parameters",
+    "  /model [name|index] · /provider [name] · /temp /top_p /max [value|off]",
+    "  /effort [default|none|<server-level>] · /think /stream [on|off]",
+    "  Custom / local relay API (non-Ollama): /provider add <name> <base_url> [openai|anthropic|gemini] [model]",
+    "  Quick local relay: /provider local <base_url> [openai|anthropic|gemini] [model]",
+    "",
+    "Persistence policy",
+    "  config.json stores connection identity only (provider, API key, model, timeout)",
+    "  storage.json stores chat file locations, include_legacy flag and UI language (no chat content)",
+    "  System prompt, sampling params, effort, active skill and help views are never persisted to config or chat files",
+    "  Chat files store only conversation titles/timestamps and message role/content/ts",
+]
+
+
+def line_help_text_en() -> str:
+    return f"""aichat v{VERSION} — Pure-chat CLI AI terminal (zero tool calls, zero third-party packages)
+
+[Chat]
+  /new, /clear          Start a fresh chat context (keeps system prompt & session settings)
+  /retry                Regenerate the last assistant reply
+  /undo [n]             Undo the last n turns (default 1)
+  /del <index>          Delete the Nth message in /history
+  /history [index]      List history messages, or show full content (with reasoning) of message N
+  /system [text|-c]     Show / set / clear system prompt (session only)
+
+[Language / 语言]
+  /lang [zh|en]         Switch UI language (English or 中文); saved to storage.json and kept across restarts
+  --lang en|zh          Override UI language for this run only (also env AICHAT_LANG=en|zh)
+
+[Sessions & chat storage /store]
+  /save [name]          Save current chat (new chats go to the active write file; saved ones write back in place)
+  /load [name|index]    Load a saved chat; no argument lists all
+  /sessions             List saved conversations across all configured chat files
+  /store [subcommand]   Manage storage locations (multi-location / multi-file / many chats per file)
+  /store add <p1;p2>    Add chat file(s) or folder(s) (.json = chat file, otherwise folder/chats.json)
+  /store use <i|path>   Set active write chat file
+  /store set <p1;p2>    Replace the location list
+  /store rm <i|path>    Remove from list (never deletes files on disk)
+  /store merge [target] Merge all locations + legacy sessions into one chat file (dedup, source files kept)
+  /store default / legacy  Reset to default file / toggle legacy folder display (default off)
+  Default chat file: {default_chat_file()} (same directory as aichat.py, auto-created on startup)
+  /export [path.md]     Export current conversation to Markdown
+
+[Model & parameters]
+  /model [name|index]   Show or switch model (any model name accepted)
+  /temp [val|off]       Set temperature (off = use API default; session only)
+  /top_p [val|off]      Set top_p
+  /max [val|off]        Set max_tokens
+  /stream [on|off]      Toggle streaming output
+  /think [on|off]       Toggle showing reasoning content
+  /effort [default|none|<level>]  Reasoning effort (levels fetched live from server /models)
+  /usage                Show session token usage
+  /config               Show configuration and file paths
+
+[Custom skills (user-defined, never auto-used)]
+  /skill                List / manage skills
+  /skill use <name|idx> Manually enable a skill (session only; cleared on /new, /load)
+  /skill off            Disable active skill
+  /skill new <name> <instruction>   Create skill (never auto-enabled)
+  /skill edit <name> <new-instruction>
+  /skill del <name|idx> Delete skill
+
+[Providers & API keys]
+  /provider             List providers (* = active)
+  /provider <name>      Switch provider
+  /provider add <name> <base_url> [openai|anthropic|gemini] [model]   Add custom provider
+  /provider local <base_url> [openai|anthropic|gemini] [model]         Local reverse-proxy API (non-Ollama)
+  /provider url <url>   Change current provider base_url
+  /apikey [key|-c]      Show / set / clear API key (local relays usually need no key)
+
+[Other & notes]
+  /help · /exit
+  * Interface language defaults to your OS language; switch anytime with /lang en or /lang zh.
+  * Line mode only saves chats on /save; full-screen mode auto-saves conversations to chats.json.
+  * Requests NEVER include tools or functions. All files are UTF-8."""
 
 
 def provider_from_spec(name: str, spec: Dict[str, Any], builtin: bool = True) -> Dict[str, Any]:
@@ -1764,6 +2315,9 @@ def load_storage_config() -> Dict[str, Any]:
                         break
             scfg["active"] = matched or scfg["files"][0]
             scfg["include_legacy"] = bool(data.get("include_legacy", False))
+            lg = _normalize_lang(data.get("lang"))
+            if lg:
+                scfg["lang"] = lg
     return scfg
 
 
@@ -2206,6 +2760,35 @@ def storage_summary_lines() -> List[str]:
     act = Path(scfg["active"])
     dpath = default_chat_file()
     is_py_dir = same_fs_path(dpath, app_base_dir() / "chats.json")
+    if ui_lang() == "en":
+        where = ("same folder as aichat.py" + ("; AICHAT_CHAT_FILE set" if os.environ.get("AICHAT_CHAT_FILE", "").strip() else "")
+                 if is_py_dir else "AICHAT_CHAT_FILE set")
+        lines = [
+            f"Default chat file: {dpath} ({where}; auto-created on startup)",
+            f"Active write file: {act}",
+            f"Location index file: {storage_config_path()} (paths & lang only, never chat content; separate from config.json)",
+            "",
+            "Chat files (new chats go to the active write file; each file holds multiple conversations):",
+        ]
+        for i, x in enumerate(scfg["files"], 1):
+            p = Path(x)
+            tag = " · active write" if same_fs_path(p, act) else ""
+            if same_fs_path(p, dpath):
+                tag += " · default"
+            try:
+                convs = read_chat_file(p)
+                st = f"{len(convs)} conversations" if p.exists() else "not created yet (auto-created on startup/save)"
+            except (OSError, ValueError) as e:
+                st = f"read error: {e}"
+            lines.append(f"  [{i}] {p}{tag} · {st}")
+        d = home_dir() / "sessions"
+        legacy_n = len(list(d.glob("*.json"))) if d.is_dir() else 0
+        lines += [
+            "",
+            f"Legacy sessions folder: {d} ({legacy_n} old files, not read/written by default) · show in list: {'On' if scfg.get('include_legacy', False) else 'Off'}",
+            "Tip: /store merge merges legacy and other locations into one chat file (deduplicated; source files kept on disk).",
+        ]
+        return lines
     lines = [
         f"默认聊天文件：{dpath}（{'与 aichat.py 同目录' + ('；AICHAT_CHAT_FILE 已指定' if os.environ.get('AICHAT_CHAT_FILE', '').strip() else '') if is_py_dir else 'AICHAT_CHAT_FILE 已指定'}，启动即自动创建）",
         f"当前写入文件：{act}",
@@ -2381,20 +2964,23 @@ class App:
             "config": self.cmd_config,
             "provider": self.cmd_provider,
             "apikey": self.cmd_apikey, "key": self.cmd_apikey,
+            "lang": self.cmd_lang, "language": self.cmd_lang,
             "exit": self.cmd_exit, "quit": self.cmd_exit, "q": self.cmd_exit,
         }
 
     # ------------------------- 基础输出 -------------------------
     def out(self, s: str = "") -> None:
-        print(s)
+        print(tr_ui(s))
 
     def err(self, msg: str) -> None:
-        print(self.pal.red("错误：") + msg, file=sys.stderr)
+        print(self.pal.red(tr_ui("错误：")) + tr_ui(msg), file=sys.stderr)
 
     def note(self, msg: str) -> None:
+        msg = tr_ui(msg)
         print(self.pal.dim(msg) if self.color_enabled else msg)
 
     def meta(self, line: str) -> None:
+        line = tr_ui(line)
         if self.tty:
             print(self.pal.dim(line))
         else:
@@ -2456,10 +3042,22 @@ class App:
             kstat = "无需"
         else:
             kstat = "未设置"
-        lines = [
-            self.pal.bold(f"aichat v{VERSION}") + self.pal.dim(" · 纯聊天 AI 命令行（无工具调用）"),
-            f"服务商：{name}（{p.get('label', '')}）· 模型：{self.cfg['model']} · API Key：{kstat}",
-        ]
+        if ui_lang() == "en":
+            if key:
+                kstat = f"set ({src})"
+            elif not p.get("requires_key", True):
+                kstat = "not required"
+            else:
+                kstat = "not set"
+            lines = [
+                self.pal.bold(f"aichat v{VERSION}") + self.pal.dim(" · Pure-chat AI CLI (no tool calls)"),
+                f"Provider: {name} ({p.get('label', '')}) · Model: {self.cfg['model']} · API Key: {kstat}",
+            ]
+        else:
+            lines = [
+                self.pal.bold(f"aichat v{VERSION}") + self.pal.dim(" · 纯聊天 AI 命令行（无工具调用）"),
+                f"服务商：{name}（{p.get('label', '')}）· 模型：{self.cfg['model']} · API Key：{kstat}",
+            ]
         if p.get("requires_key", True) and not key:
             env = p.get("env_key") or ""
             tip = "！尚未配置 API Key：输入 /apikey <你的Key>"
@@ -2727,6 +3325,7 @@ class App:
   /apikey [key|-c]           查看 / 设置 / 清除当前服务商的 API Key（本地反代可不设，反代要求鉴权时仍可设）
 
 【其他】
+  /lang [zh|en]         切换界面语言（中文 / English，保存在 storage.json；--lang 或 AICHAT_LANG 仅本次有效）
   /help                 显示本帮助
   /exit                 退出
 
@@ -2744,7 +3343,27 @@ class App:
     AICHAT_CHAT_FILE 可显式指定默认聊天文件路径（不设则始终是 py 同目录的 chats.json）；
     各服务商的 Key 也可用环境变量提供，例如 DeepSeek：DEEPSEEK_API_KEY
 """
-        self.out(text)
+        if ui_lang() == "en":
+            print(line_help_text_en())
+        else:
+            self.out(text)
+
+    def cmd_lang(self, arg: str) -> None:
+        a = (arg or "").strip().lower()
+        if not a:
+            cur = "English" if ui_lang() == "en" else "中文（简体）"
+            print(f"界面语言 / UI language: {cur}")
+            print("用法 / Usage: /lang en (English) | /lang zh (中文)  — 保存在 storage.json / saved to storage.json")
+            return
+        norm = _normalize_lang(a)
+        if not norm:
+            self.err(f"不支持的语言：{arg}；可选 zh（中文）或 en（English）")
+            return
+        set_ui_lang(norm, persist=True)
+        if norm == "en":
+            self.out("界面语言已切换为 English（已保存，下次启动仍生效）。输入 /lang zh 可切回中文。")
+        else:
+            self.out("界面语言已切换为中文（已保存，下次启动仍生效）。输入 /lang en 可切回 English。")
 
     def cmd_new(self, arg: str) -> None:
         self.state = self.new_state()
@@ -3475,7 +4094,7 @@ class App:
         rest = parts[1].strip() if len(parts) > 1 else ""
         ok, msg = True, ""
         if sub in ("help", "?", "h"):
-            self.out(STORE_HELP_TEXT)
+            print(STORE_HELP_TEXT_EN if ui_lang() == "en" else STORE_HELP_TEXT)
             return
         elif sub == "add":
             ok, msg = storage_add_paths(rest)
@@ -3626,6 +4245,7 @@ TUI_COMMANDS: List[Tuple[str, str, str]] = [
     ("stream", "[on|off]", "流式 / 非流式输出"),
     ("skill", "[use|off|new|edit|del]", "自定义技能（手动启用）"),
     ("apikey", "[key|-c]", "设置 API Key"),
+    ("lang", "[zh|en]", "界面语言"),
     ("help", "", "显示帮助"),
     ("exit", "", "退出"),
 ]
@@ -3747,7 +4367,16 @@ def _legacy_screen_encoding() -> Optional[str]:
             return None  # Windows Terminal / VS Code 等现代终端按标准 Unicode 宽度
         import ctypes
         cp = int(ctypes.windll.kernel32.GetConsoleOutputCP())
-        _LEGACY_SCREEN_ENCODING = _LEGACY_CONSOLE_ENCODINGS.get(cp)
+        enc = _LEGACY_CONSOLE_ENCODINGS.get(cp)
+        if enc is None and cp == 65001:
+            # UTF-8 代码页（chcp 65001）下，若系统区域设置仍是东亚 CJK（如简体中文 GBK 936），
+            # 经典 conhost 仍把 · … ← → ↑ ↓ ↔ “ ” — × 等东亚歧义字符按 2 列显示（实测逐字符光标验证）。
+            try:
+                acp = int(ctypes.windll.kernel32.GetACP())
+                enc = _LEGACY_CONSOLE_ENCODINGS.get(acp)
+            except Exception:
+                enc = None
+        _LEGACY_SCREEN_ENCODING = enc
     except Exception:
         _LEGACY_SCREEN_ENCODING = None
     return _LEGACY_SCREEN_ENCODING
@@ -3767,6 +4396,9 @@ def _legacy_ambiguous_is_wide(ch: str) -> bool:
     else:
         try:
             v = len(ch.encode(enc)) == 2
+        except UnicodeEncodeError:
+            # GBK/Big5 未收录的东亚歧义字符（如 ↔），conhost 在东亚系统区域下用后备字体按 2 列渲染
+            v = unicodedata.east_asian_width(ch) == "A"
         except Exception:
             v = False
     _LEGACY_AMBIG_CACHE[ch] = v
@@ -4127,7 +4759,7 @@ class TuiApp:
         return max(34, cols), max(10, rows)
 
     def toast_msg(self, msg: str, secs: float = 4.0) -> None:
-        self.toast = msg
+        self.toast = tr_ui(msg)
         self.toast_until = time.time() + secs
         self.dirty = True
 
@@ -4402,6 +5034,14 @@ class TuiApp:
 
     def _quick_labels(self) -> List[str]:
         cfg = self.cfg
+        if ui_lang() == "en":
+            ev = cfg.get("reasoning_effort")
+            ev_s = "default" if ev is None else tr_ui(effort_label(ev))
+            return [
+                "Thinking:" + ("On" if cfg.get("show_reasoning", True) else "Off"),
+                "Effort:" + ev_s,
+                "Stream:" + ("On" if cfg.get("stream", True) else "Off"),
+            ]
         return [
             "思考过程:" + ("开" if cfg.get("show_reasoning", True) else "关"),
             "思考强度:" + effort_label(cfg.get("reasoning_effort")),
@@ -4655,8 +5295,9 @@ class TuiApp:
         if fn:
             fn()
 
-    def _open_info(self, title: str, lines: List[str]) -> None:
+    def _open_info(self, title: str, lines: List[str], raw: bool = False) -> None:
         self.modal = {"kind": "info", "title": title, "lines": lines, "scroll": 0,
+                      "raw_lines": raw,
                       "footer": "↑↓ / PgUp PgDn 滚动 · Esc 关闭"}
 
     # ------------------------- 流式请求 -------------------------
@@ -4835,6 +5476,7 @@ class TuiApp:
             "skill": self._cmd_skill, "skills": self._cmd_skill,
             "apikey": self._cmd_apikey, "key": self._cmd_apikey,
             "help": self._cmd_help, "?": self._cmd_help,
+            "lang": self._cmd_lang, "language": self._cmd_lang,
             "exit": self._cmd_exit, "quit": self._cmd_exit, "q": self._cmd_exit,
         }
         fn = table.get(name)
@@ -5263,7 +5905,7 @@ class TuiApp:
             src = _chat_file_short_label(it["path"])
             desc = f"{cur}{turns} 条消息 · {src} · {it['updated']}"
             entry = dict(it)
-            pitems.append({"num": i if i <= 9 else None, "label": it["name"], "desc": desc,
+            pitems.append({"num": i if i <= 9 else None, "label": it["name"], "desc": desc, "raw_label": True,
                            "on_select": (lambda e=entry: self._load_session_entry(e))})
         if only_path is None:
             pitems.append({"num": None, "label": "＋ 新建对话",
@@ -5482,7 +6124,10 @@ class TuiApp:
         sub = parts[0].lower()
         rest = parts[1].strip() if len(parts) > 1 else ""
         if sub in ("help", "?", "h"):
-            self._open_info("聊天存储管理 /store", STORE_HELP_TEXT.splitlines())
+            if ui_lang() == "en":
+                self._open_info("Chat storage /store", STORE_HELP_TEXT_EN.splitlines(), raw=True)
+            else:
+                self._open_info("聊天存储管理 /store", STORE_HELP_TEXT.splitlines(), raw=True)
             return
         if sub == "add":
             if not rest:
@@ -5686,7 +6331,40 @@ class TuiApp:
         self._open_info("历史消息", lines)
 
     def _cmd_help(self, arg: str) -> None:
-        self._open_info("帮助", TUI_HELP_LINES)
+        self._open_info("帮助" if ui_lang() == "zh" else "Help", tui_help_lines(), raw=True)
+
+    def _cmd_lang(self, arg: str) -> None:
+        a = (arg or "").strip().lower()
+        norm = _normalize_lang(a) if a else ""
+
+        def choose_en() -> None:
+            self.modal = None
+            set_ui_lang("en", persist=True)
+            self.toast_msg("UI language switched to English (saved). Use /lang zh for 中文。", 4.5)
+
+        def choose_zh() -> None:
+            self.modal = None
+            set_ui_lang("zh", persist=True)
+            self.toast_msg("界面语言已切换为中文（已保存）。输入 /lang en 切回 English。", 4.5)
+
+        if norm == "en":
+            choose_en()
+            return
+        if norm == "zh":
+            choose_zh()
+            return
+        if a:
+            self.toast_msg(tr_ui("用法：/lang [zh|en]"), 3.0)
+            return
+        items = [
+            {"label": "English", "desc": "Active" if ui_lang() == "en" else "English interface",
+             "raw_label": True, "on_select": choose_en},
+            {"label": "中文（简体）", "desc": "当前默认语言" if ui_lang() == "zh" else "Chinese interface",
+             "raw_label": True, "on_select": choose_zh},
+        ]
+        self._open_picker("语言 / Language", items)
+        if self.modal is not None:
+            self.modal["sel"] = 0 if ui_lang() == "en" else 1
 
     # ------------------------- 底部菜单 / 参数面板 -------------------------
     def _activate_menu(self, idx: Optional[int] = None) -> None:
@@ -6152,7 +6830,7 @@ class TuiApp:
         rw = max(8, width - 4)
         role = m.get("role")
         if role == "user":
-            lines.append([("user_hdr", "▌ 你")])
+            lines.append([("user_hdr", tr_ui("▌ 你"))])
             for w in wrap_display(m.get("content") or "", cw):
                 lines.append([("default", "  " + w)])
         elif role == "assistant":
@@ -6160,7 +6838,7 @@ class TuiApp:
             if m.get("model"):
                 hdr.append(("dim", f" · {m['model']}"))
             if m.get("interrupted"):
-                hdr.append(("accent", " · 已中断"))
+                hdr.append(("accent", tr_ui(" · 已中断")))
             lines.append(hdr)
             if m.get("reasoning") and self.cfg.get("show_reasoning", True):
                 rlines = wrap_display(m["reasoning"], rw)
@@ -6177,7 +6855,7 @@ class TuiApp:
                 if meta:
                     lines.append([("meta", "  " + meta)])
         elif role == "error":
-            lines.append([("error", "▌ 请求失败")])
+            lines.append([("error", tr_ui("▌ 请求失败"))])
             for w in wrap_display(m.get("content") or "", cw):
                 lines.append([("error", "  " + w)])
         lines.append([])
@@ -6189,15 +6867,15 @@ class TuiApp:
             return ""
         parts = [f"{float(m.get('elapsed') or 0):.2f}s"]
         if u.get("prompt") is not None or u.get("completion") is not None:
-            parts.append(f"输入 {u.get('prompt', '?')} → 输出 {u.get('completion', '?')} tokens")
+            parts.append(tr_ui(f"输入 {u.get('prompt', '?')} → 输出 {u.get('completion', '?')} tokens"))
             if u.get("reasoning"):
-                parts.append(f"思考 {u['reasoning']}")
+                parts.append(tr_ui(f"思考 {u['reasoning']}"))
             if u.get("cache_hit"):
-                parts.append(f"缓存命中 {u['cache_hit']}")
+                parts.append(tr_ui(f"缓存命中 {u['cache_hit']}"))
         else:
-            parts.append("未返回 token 用量")
+            parts.append(tr_ui("未返回 token 用量"))
         if m.get("finish_reason") in ("length", "MAX_TOKENS"):
-            parts.append("已达输出上限")
+            parts.append(tr_ui("已达输出上限"))
         return " · ".join(parts)
 
     def _transcript_lines(self, cols: int) -> List[List[Tuple[str, str]]]:
@@ -6205,7 +6883,7 @@ class TuiApp:
         sig = tuple((id(m), m.get("role"), len(m.get("content") or ""),
                      len(m.get("reasoning") or ""), bool(m.get("interrupted")),
                      bool(m.get("usage"))) for m in self.items)
-        key = (sig, cols, show_r)
+        key = (sig, cols, show_r, ui_lang())
         if key != self._cache_key:
             width = max(10, cols - 2)
             lines: List[List[Tuple[str, str]]] = []
@@ -6230,7 +6908,7 @@ class TuiApp:
         assert m is not None
         pal = self.pal
         kind = m["kind"]
-        footer = m.get("footer", "Esc 关闭")
+        footer = tr_ui(m.get("footer", "Esc 关闭"))
         boxw = min(cols - 6, 80)
         if boxw < 30:
             boxw = max(20, cols - 2)
@@ -6257,7 +6935,9 @@ class TuiApp:
                     sc = sel - win + 1
                 sc = max(0, min(sc, max(0, len(items) - win)))
                 m["scroll"] = sc
-                label_w = max(display_width(str(it.get("label", ""))) for it in items)
+                tlabels = [str(it.get("label", "")) if it.get("raw_label") else tr_ui(str(it.get("label", "")))
+                           for it in items]
+                label_w = max(display_width(s) for s in tlabels)
                 label_w = min(max(label_w, 6), max(6, inner - 20))
                 content_lines.append(("default", " " * inner))
                 for i in range(sc, min(len(items), sc + win)):
@@ -6265,15 +6945,15 @@ class TuiApp:
                     chosen = i == sel
                     num = it.get("num")
                     numtxt = f"{num} " if num else "  "
-                    label = pad_display(truncate_display(str(it.get("label", "")), label_w), label_w)
-                    desc = str(it.get("desc", "") or "")
+                    label = pad_display(truncate_display(tlabels[i], label_w), label_w)
+                    desc = str(it.get("desc", "") or "") if it.get("raw_desc") else tr_ui(str(it.get("desc", "") or ""))
                     text = f"{numtxt}{label}  {desc}".rstrip()
                     text = truncate_display(text, inner - 2)
                     text = " " + pad_display(text, inner - 2) + " "
                     content_lines.append(("selected" if chosen else "default", text))
                 content_lines.append(("default", " " * inner))
         elif kind == "input":
-            label = str(m.get("label", "› "))
+            label = tr_ui(str(m.get("label", "› ")))
             buf = str(m.get("buffer", ""))
             cur = max(0, min(int(m.get("cursor", 0)), len(buf)))
             shown = ("*" * len(buf)) if m.get("masked") else buf
@@ -6286,12 +6966,14 @@ class TuiApp:
             cursor_rel = (1, 1 + lw + curx)
         elif kind == "info":
             raw_lines = m.get("lines") or []
+            keep_raw = bool(m.get("raw_lines"))
             wrapped: List[str] = []
             for ln in raw_lines:
-                if ln == "":
+                ln_s = str(ln) if keep_raw else tr_ui(str(ln))
+                if ln_s == "":
                     wrapped.append("")
                 else:
-                    wrapped.extend(wrap_display(str(ln), inner))
+                    wrapped.extend(wrap_display(ln_s, inner))
             win = max(1, avail_inner)
             sc = int(m.get("scroll", 0))
             sc = max(0, min(sc, max(0, len(wrapped) - win)))
@@ -6303,7 +6985,8 @@ class TuiApp:
                 content_lines.append(("default", " " * inner))
 
         content_lines = content_lines[:max(1, main_h - 2)]
-        title = " " + str(m.get("title", "")) + " "
+        raw_title = str(m.get("title", ""))
+        title = " " + (raw_title if m.get("raw_title") else tr_ui(raw_title)) + " "
         title = truncate_display(title, max(4, boxw - 5))
         fill = max(0, boxw - 3 - display_width(title))
         top = "┌─" + title + "─" * fill + "┐"
@@ -6372,7 +7055,7 @@ class TuiApp:
         n = len(TUI_MENU)
         sel = max(0, min(self.menu_idx, n - 1))
         self.menu_idx = sel
-        labels = [lab for _, lab in TUI_MENU]
+        labels = [tr_ui(lab) for _, lab in TUI_MENU]
         return self._sliding_bar(labels, sel, cols, highlight=not self._focus_is_quick())
 
     def _quick_line(self, cols: int) -> str:
@@ -6391,14 +7074,15 @@ class TuiApp:
 
         # 顶栏
         u = self.usage
-        right_parts = [f"{len(self.chat_items())} 条消息"]
+        right_parts = [tr_ui(f"{len(self.chat_items())} 条消息")]
         if u.get("prompt") is not None or u.get("completion") is not None:
             right_parts.append(f"↑{u.get('prompt', 0)} ↓{u.get('completion', 0)}")
         right_plain = " · ".join(right_parts) + " "
         brand = " aichat"
         rest = f" · {self.cfg['provider']} · {self.cfg['model']}"
         if self.active_skill:
-            rest += f" · 技能:{self.active_skill.get('name', '')}"
+            rest += (f" · Skill:{self.active_skill.get('name', '')}" if ui_lang() == "en"
+                     else f" · 技能:{self.active_skill.get('name', '')}")
         if self.session_title:
             rest += f" · {self.session_title}"
         rw = display_width(right_plain)
@@ -6439,16 +7123,18 @@ class TuiApp:
                 start_i = max(0, min(sel - max_show // 2, len(pitems) - max_show))
                 shown = pitems[start_i:start_i + max_show]
                 name_w = max(display_width(c[0]) for c in pitems)
-                arg_w = max(display_width(c[1]) for c in pitems)
+                arg_disp = [tr_ui(c[1]) for c in shown]
+                desc_disp = [tr_ui(c[2]) for c in shown]
+                arg_w = max(display_width(a) for a in arg_disp)
                 pal_lines = []
                 for j, cmd in enumerate(shown):
                     idx = start_i + j
                     selected = idx == sel
                     marker = " ▸ " if selected else "   "
                     text = f"{marker}/{cmd[0]}"
-                    text += " " * max(1, name_w - display_width(cmd[0]) + 1) + cmd[1]
+                    text += " " * max(1, name_w - display_width(cmd[0]) + 1) + arg_disp[j]
                     if cmd[2]:
-                        text += " " * max(1, arg_w - display_width(cmd[1]) + 1) + cmd[2]
+                        text += " " * max(1, arg_w - display_width(arg_disp[j]) + 1) + desc_disp[j]
                     text = truncate_display(text, cols)
                     text = pad_display(text, cols)
                     pal_lines.append(self._style("selected" if selected else "palette", text))
@@ -6461,7 +7147,8 @@ class TuiApp:
                 vis, curx = fit_input(self.input, self.cursor, avail)
                 input_line = prompt + vis
             else:
-                input_line = prompt + pal.dim(truncate_display("输入消息，或 ←→ 选菜单/快捷设置，Enter 打开，/ 命令…", avail))
+                input_line = prompt + pal.dim(truncate_display(
+                    tr_ui("输入消息，或 ←→ 选菜单/快捷设置，Enter 打开，/ 命令…"), avail))
                 curx = 0
             cursor_row = 2 + main_h + 1
             cursor_col = 3 + curx
@@ -6472,7 +7159,7 @@ class TuiApp:
                 hint_style = "accent"
             elif self.busy:
                 spinner = SPIN_FRAMES[int(now * 10) % len(SPIN_FRAMES)]
-                hint_text = f"{spinner} {self._busy_label()} {max(0.0, now - self.gen_started):.1f}s · Esc 中断生成"
+                hint_text = f"{spinner} {tr_ui(self._busy_label())} {max(0.0, now - self.gen_started):.1f}s · {tr_ui('Esc 中断生成')}"
                 hint_style = "dim"
             elif pitems:
                 hint_text = "↑↓ 选择 · Enter 执行 · Tab 补全 · Esc 取消"
@@ -6484,6 +7171,7 @@ class TuiApp:
                     hint_text = "←→ 选择 · ↑ 到快捷设置 · Enter 打开 · ↓ 历史(有输入时) · Tab 命令 · PgUp/PgDn 翻页 · Ctrl+C 清空 · Ctrl+D 退出"
                 hint_style = "dim"
 
+        hint_text = tr_ui(hint_text)
         hint_line = self._style(hint_style, truncate_display(hint_text, cols))
         if self.modal is not None:
             quick_line = ""
@@ -6604,6 +7292,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--quiet", action="store_true", help="一次性模式下不输出思考过程与用量信息")
     ap.add_argument("--no-color", action="store_true", help="关闭彩色输出")
     ap.add_argument("--plain", action="store_true", help="不使用全屏界面，改用简单行模式（管道/脚本无需此参数）")
+    ap.add_argument("--lang", choices=["zh", "en"], default=None,
+                    help="界面语言：zh 中文 / en English（仅本次运行有效；持久切换用 /lang）")
     ap.add_argument("--version", action="version", version=f"aichat {VERSION}")
     return ap
 
@@ -6669,10 +7359,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     _setup_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
+    init_ui_lang(getattr(args, "lang", None))
     cfg = load_config()
     err = apply_cli_overrides(cfg, args)
     if err:
-        print("错误：" + err, file=sys.stderr)
+        print(tr_ui("错误：") + tr_ui(err), file=sys.stderr)
         return 2
     if args.effort is not None:
         opener = make_opener(getattr(args, "proxy", None))
