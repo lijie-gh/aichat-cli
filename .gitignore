@@ -1,0 +1,17 @@
+# 个人聊天数据与运行状态（不上传到公开仓库）
+chats.json
+config.json
+storage.json
+sessions/
+skills/
+exports/
+*.tmp
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 系统杂项
+.DS_Store
+Thumbs.db
